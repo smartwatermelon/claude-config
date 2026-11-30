@@ -107,8 +107,8 @@ fi
 #
 # Subagent 10M: tail of 326 agents measured 2026-10-08; see CUSTOM_AGENTS.md.
 BUDGET_SUBAGENT_TOKENS="${BUDGET_SUBAGENT_TOKENS:-10000000}"
-# Session 30M: Andrew's call on 2026-10-08, to cut handoffs; not measured.
-BUDGET_SESSION_TOKENS="${BUDGET_SESSION_TOKENS:-30000000}"
+# Session 60M: owner's call 2026-11-30; see CUSTOM_AGENTS.md.
+BUDGET_SESSION_TOKENS="${BUDGET_SESSION_TOKENS:-60000000}"
 BUDGET_SESSION_WARN_TOKENS="${BUDGET_SESSION_WARN_TOKENS:-10000000}"
 
 # Sum cache_read + cache_creation + input + output over a transcript.
@@ -188,6 +188,31 @@ _sum_tokens() {
   ' "${path}" 2>/dev/null || printf '0\n'
 }
 
+# Already warned in this segment? Marker is built from parts so source text never matches. Errors answer yes (fail open).
+_notice_marker() {
+  printf '[budget-guard:%s]' 'session-notice'
+}
+
+_already_warned() {
+  local path="$1" out
+  [[ -r "${path}" ]] || {
+    printf 'yes\n'
+    return 0
+  }
+  out=$(jq -nr --arg m "$(_notice_marker)" '
+    [ inputs? // empty | select(type == "object") ] as $all
+    | ( [ $all | to_entries[]
+          | select(.value.type? == "system")
+          | select(.value.subtype? == "compact_boundary")
+          | .key ] | last // -1 ) + 1 as $from
+    | [ $all[$from:][]
+        | select(.isCompactSummary? != true)
+        | select(tojson | contains($m)) ]
+    | if length > 0 then "yes" else "no" end
+  ' "${path}" 2>/dev/null) || out="yes"
+  printf '%s\n' "${out:-yes}"
+}
+
 # Render a token count as millions, for messages a human reads under time
 # pressure. "19.2M" is legible; "19203471" is not.
 _fmt_m() {
@@ -258,24 +283,24 @@ case "${event}" in
     # 51.2M session, so a main-thread ceiling of 25M is intentionally a
     # ceiling on MAIN-THREAD burn, and folding in subagent totals would
     # change what the number means without changing the number.
+    # Warn once per compaction segment, then stay silent.
     if [[ "${spent}" -gt "${BUDGET_SESSION_TOKENS}" ]]; then
-      {
-        printf '🛑 SESSION BUDGET EXCEEDED\n\n'
-        printf 'Main thread has spent %s tokens%s (ceiling %s).\n\n' \
-          "${_spent_h}" "${_compact_note}" "${_ceil_h}"
-        printf 'At this context size each further turn costs real money before\n'
-        printf 'it does any work. Continuing is the expense.\n\n'
-        printf 'Do NOT keep working. In your next message:\n'
-        printf '  1. State what is DONE and verified, and what is NOT.\n'
-        printf '  2. State the spend and hand the user the decision.\n'
-        printf '  3. If work remains, propose /compact or a FRESH session --\n'
-        printf '     both drop the accumulated context that is making every\n'
-        printf '     turn expensive, and this ceiling counts only what has\n'
-        printf '     been spent since the last compaction.\n\n'
-        printf 'Raise for this session only if the user asks:\n'
-        printf '  BUDGET_SESSION_TOKENS=%s\n' "$((BUDGET_SESSION_TOKENS * 2))"
-      } >&2
-      exit 2
+      if [[ "$(_already_warned "${transcript}")" == 'no' ]]; then
+        {
+          printf '🛑 SESSION BUDGET EXCEEDED %s\n\n' "$(_notice_marker)"
+          printf 'Main thread has spent %s tokens%s (ceiling %s).\n\n' \
+            "${_spent_h}" "${_compact_note}" "${_ceil_h}"
+          printf 'In your next message:\n'
+          printf '  1. State what is DONE and verified, and what is NOT.\n'
+          printf '  2. State the spend and hand the user the decision.\n'
+          printf '  3. If work remains, propose /compact or a FRESH session.\n\n'
+          printf 'This notice appears once per compaction segment.\n'
+          printf 'Raise for this session only if the user asks:\n'
+          printf '  BUDGET_SESSION_TOKENS=%s\n' "$((BUDGET_SESSION_TOKENS * 2))"
+        } >&2
+        exit 2
+      fi
+      exit 0
     fi
 
     # Soft warning: advisory, never blocks. Exists so the first signal a

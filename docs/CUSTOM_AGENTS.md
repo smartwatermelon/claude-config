@@ -244,3 +244,11 @@ The only mechanisms that genuinely bound an agent's lifetime are harness-level:
 `CLAUDE_ASYNC_AGENT_STALL_TIMEOUT_MS`. For `claude` invoked from a shell (the
 review hooks), `timeout` supplies the wall-clock bound — those call sites
 already use it, with per-call budgets tuned to prompt size.
+
+## Session Ceiling (Main Thread)
+
+The Stop hook ceiling is **60M** (`BUDGET_SESSION_TOKENS`), and it warns once per compaction segment, not on every turn.
+Measured 2026-11-02 to 2026-11-30 on one machine: 87 segments, p50 20.6M, p90 35.3M, p95 37.8M, max 52.8M.
+33 segments (38%) passed the old 30M ceiling. A tripped segment had cost about 8 US dollars at list price, excluding cache writes.
+Each further turn adds about 0.28M tokens. The count above 40M is censored by the 30M guard itself.
+Of 58 trip messages in four weeks, 26 were repeats in one segment, hence one warning. Decision by the owner, 2026-11-30.
