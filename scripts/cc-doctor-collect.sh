@@ -38,10 +38,17 @@ every argument that follows a flag named like token/key/secret/password/auth
 is replaced by "<redacted>". So is the value of every KEY=value whose key
 names a token/key/secret/password, and every Authorization or Bearer value,
 in any hook command, statusLine command, or *Helper/*Refresh/*Export/*Command
-setting. File contents of instruction files are never
+setting. The same goes for URL user:password parts, -u/--user values, any
+header whose name has key/token/secret/auth, permission rule strings, and the
+hook script_path. File contents of instruction files are never
 read into the output (path, bytes, mtime, sha256 only).
 
-Exit: 0 done, 1 cannot write --out or jq missing, 2 usage error.
+A JSON source that is readable but malformed has "parsed": false and
+"parse_error": true. A section whose collector gave no output holds
+{"error": "collector produced no output"}.
+
+Exit: 0 done, 1 cannot write --out, jq missing, or a section errored,
+2 usage error.
 USAGE
 }
 
@@ -108,7 +115,18 @@ def redcmd:
     | gsub("(?<l>(^|\\s)--?[A-Za-z0-9_-]*(token|key|secret|password|passwd|auth|credential|bearer)[A-Za-z0-9_-]*)\\s+(\"[^\"]*\"|'[^']*'|[^ \"']+)"; "\(.l) <redacted>"; "i")
     | gsub("(?<h>authorization:\\s*)(?:bearer\\s+|basic\\s+|token\\s+)?[^\"'\\s]+"; "\(.h)<redacted>"; "i")
     | gsub("(?<h>\\bbearer\\s+)[^\"'\\s]+"; "\(.h)<redacted>"; "i")
+    | gsub("(?<p>[A-Za-z][A-Za-z0-9+.-]*://)[^/@\\s\"']+@"; "\(.p)<redacted>@")
+    | gsub("(?<l>(^|\\s)(-u|--user|--proxy-user)(\\s+|=))(\"[^\"]*\"|'[^']*'|[^ \"']+)"; "\(.l)<redacted>"; "i")
+    | gsub("(?<h>[\"'](?:[A-Za-z0-9_-]*(?:key|token|secret|auth)[A-Za-z0-9_-]*):\\s*)[^\"']*"; "\(.h)<redacted>"; "i")
+    | gsub("(?<h>\\b[A-Za-z0-9_-]*(?:key|token|secret|auth)[A-Za-z0-9_-]*:\\s*)[^\"'\\s]+"; "\(.h)<redacted>"; "i")
   else . end;
+# A permission rule Tool(spec:*): only spec is redacted; the Tool( ) frame and the :* suffix stay.
+def redrule:
+  if type != "string" then .
+  else (capture("^(?<t>[^(]*)\\((?<i>.*)\\)$") // null) as $m
+    | if $m == null then redcmd
+      else ($m.i | (if endswith(":*") then (.[0:-2] | redcmd) + ":*" else redcmd end)) as $r | "\($m.t)(\($r))" end
+  end;
 def redargs:
   . as $a
   | [range(0; $a | length) as $i
@@ -141,6 +159,10 @@ def redact_settings:
     | (if has("hooks") then .hooks |= redact_hooks else . end)
     | (if (.statusLine | type) == "object" and (.statusLine.command | type) == "string" then .statusLine.command |= redcmd
        elif (.statusLine | type) == "string" then .statusLine |= redcmd else . end)
+    | (if (.permissions | type) == "object"
+       then .permissions |= with_entries(if (.key == "allow" or .key == "ask" or .key == "deny") and (.value | type) == "array"
+                                         then .value |= map(redrule) else . end)
+       else . end)
     | redact_cmd_fields
   else . end;
 def mcp_summary($name; $scope; $source):
@@ -232,6 +254,19 @@ file_meta() {
     + (if $sha != "" then {sha256: $sha} else {} end)'
 }
 
+# file_meta_parsed PATH: file_meta plus parsed/parse_error for a JSON source (as settings_record does).
+file_meta_parsed() {
+  local meta
+  meta="$(file_meta "$1")"
+  if can_read_file "$1" && jq empty "$1" >/dev/null 2>&1; then
+    printf '%s' "${meta}" | jq -c '. + {parsed: true, parse_error: false}'
+  elif can_read_file "$1"; then
+    printf '%s' "${meta}" | jq -c '. + {parsed: false, parse_error: true}'
+  else
+    printf '%s' "${meta}" | jq -c '. + {parsed: false, parse_error: false}'
+  fi
+}
+
 # names_json: stdin lines -> JSON array of strings.
 names_json() { jq -R -s -c 'split("\n") | map(select(. != ""))'; }
 
@@ -314,8 +349,8 @@ script_check() {
   local ex=false xe=false
   [[ -e "${path}" ]] && ex=true
   [[ -x "${path}" && -f "${path}" ]] && xe=true
-  jq -n -c --arg p "${path}" --argjson e "${ex}" --argjson x "${xe}" \
-    '{script_path: $p, script_exists: $e, script_executable: $x}'
+  jq -n -c --arg p "${path}" --argjson e "${ex}" --argjson x "${xe}" "${JQLIB}"'
+    {script_path: ($p | redcmd), script_exists: $e, script_executable: $x}'
 }
 
 # hook_finish PLUGIN_ROOT: stdin hook lines -> hook lines with script checks.
@@ -337,15 +372,24 @@ enabled_plugin_keys() {
      | if type == "object" then to_entries[] | select(.value == true) | .key else empty end] | unique | .[]'
 }
 
+# plugin_listed_paths KEY: install paths for KEY from installed_plugins.json (empty if absent, malformed or no entry).
+plugin_listed_paths() {
+  if can_read_file "${INSTALLED}"; then
+    jq -r --arg k "$1" '(.plugins[$k] // []) | if type == "array" then .[] else empty end | .installPath // empty' "${INSTALLED}" 2>/dev/null
+  fi
+}
+
+# plugin_fallback_note KEY: a note when the install paths for KEY come from the cache glob, else nothing.
+plugin_fallback_note() {
+  [[ -n "$(plugin_listed_paths "$1")" ]] || printf '%s' "install path from cache glob: no usable installed_plugins.json entry"
+}
+
 # plugin_install_paths KEY: installed paths from installed_plugins.json, else the cache glob.
 plugin_install_paths() {
   local key="$1" name mp paths d
   name="${key%@*}"
   mp="${key#*@}"
-  paths=""
-  if can_read_file "${INSTALLED}"; then
-    paths="$(jq -r --arg k "${key}" '(.plugins[$k] // []) | if type == "array" then .[] else empty end | .installPath // empty' "${INSTALLED}" 2>/dev/null)"
-  fi
+  paths="$(plugin_listed_paths "${key}")"
   if [[ -z "${paths}" ]]; then
     for d in "${PLUGDIR}/cache/${mp}/${name}"/*/; do
       [[ -d "${d}" ]] && paths="${paths}${d%/}"$'\n'
@@ -355,7 +399,7 @@ plugin_install_paths() {
 }
 
 collect_hooks() {
-  local key ip hf meta
+  local key ip hf meta fnote ip_list
   # settings-file hooks
   printf '%s\n' "${SETTINGS_LINES}" | jq -c "${JQLIB}"'
     select(.parsed == true) | . as $f
@@ -365,6 +409,7 @@ collect_hooks() {
   while IFS= read -r key; do
     [[ -n "${key}" ]] || continue
     ip_list="$(plugin_install_paths "${key}")"
+    fnote="$(plugin_fallback_note "${key}")"
     if [[ -z "${ip_list}" ]]; then
       jq -n -c --arg k "${key}" '{record: "plugin_hook_file", plugin: $k, path: null, readable: false, reason: "absent", note: "plugin not installed on disk"}'
       continue
@@ -372,7 +417,8 @@ collect_hooks() {
     while IFS= read -r ip; do
       hf="${ip}/hooks/hooks.json"
       meta="$(file_meta "${hf}")"
-      printf '%s' "${meta}" | jq -c --arg k "${key}" '. + {record: "plugin_hook_file", plugin: $k}'
+      printf '%s' "${meta}" | jq -c --arg k "${key}" --arg n "${fnote}" \
+        '. + {record: "plugin_hook_file", plugin: $k} + (if $n != "" then {note: $n} else {} end)'
       if can_read_file "${hf}" && jq empty "${hf}" >/dev/null 2>&1; then
         jq -c "${JQLIB}"' (if (.hooks | type) == "object" then .hooks else . end)
           | hook_entries(.; "plugin:" + $k; $src; null)' --arg k "${key}" --arg src "${hf}" "${hf}" | hook_finish "${ip}"
@@ -411,21 +457,21 @@ collect_plugins() {
     [.[] | select(.parsed == true) | select((.settings | type) == "object" and ((.settings.enabledPlugins // null) != null))
      | {scope, path, project, enabledPlugins: .settings.enabledPlugins}]')"
   if can_read_file "${mk}" && jq empty "${mk}" >/dev/null 2>&1; then
-    known="$(file_meta "${mk}" | jq -c --slurpfile s "${mk}" "${JQLIB}"' . + {marketplaces:
+    known="$(file_meta_parsed "${mk}" | jq -c --slurpfile s "${mk}" "${JQLIB}"' . + {marketplaces:
       ($s[0] | if type == "object" then [to_entries[] | {name: .key,
         source_type: (try .value.source.source catch null),
         repo: (try .value.source.repo catch null),
         url_host: (try (.value.source.url | hostof) catch null)}] else [] end)}')"
   else
-    known="$(file_meta "${mk}" | jq -c '. + {marketplaces: []}')"
+    known="$(file_meta_parsed "${mk}" | jq -c '. + {marketplaces: []}')"
   fi
   if can_read_file "${INSTALLED}" && jq empty "${INSTALLED}" >/dev/null 2>&1; then
-    installed="$(file_meta "${INSTALLED}" | jq -c --slurpfile s "${INSTALLED}" '. + {plugins:
+    installed="$(file_meta_parsed "${INSTALLED}" | jq -c --slurpfile s "${INSTALLED}" '. + {plugins:
       ($s[0] | (.plugins // {}) | if type == "object" then [to_entries[] | .key as $k
         | (.value | if type == "array" then .[] else . end) | select(type == "object")
         | {name: $k, version: (.version // null), scope: (.scope // null), installPath: (.installPath // null)}] else [] end)}')"
   else
-    installed="$(file_meta "${INSTALLED}" | jq -c '. + {plugins: []}')"
+    installed="$(file_meta_parsed "${INSTALLED}" | jq -c '. + {plugins: []}')"
   fi
   if can_read_dir "${cache}"; then
     while IFS= read -r d; do
@@ -445,8 +491,8 @@ collect_plugins() {
 
 # ---- 5. MCP servers ---------------------------------------------------------
 collect_mcp() {
-  local src="" srv="" p key ip mcpj pj cj_ok=false
-  src="$(file_meta "${CLAUDE_JSON}" | jq -c '. + {label: "claude.json"}')"$'\n'
+  local src="" srv="" p key ip mcpj pj fnote cj_ok=false
+  src="$(file_meta_parsed "${CLAUDE_JSON}" | jq -c '. + {label: "claude.json"}')"$'\n'
   if can_read_file "${CLAUDE_JSON}" && jq empty "${CLAUDE_JSON}" >/dev/null 2>&1; then
     cj_ok=true
     srv="${srv}$(jq -c --arg src "${CLAUDE_JSON}" "${JQLIB}"' (.mcpServers // {}) | mcp_list("user"; $src)' "${CLAUDE_JSON}")"$'\n'
@@ -457,18 +503,20 @@ collect_mcp() {
         (try (.projects[$p].mcpServers // {}) catch {}) | mcp_list("local:" + $p; $src)' "${CLAUDE_JSON}")"$'\n'
     fi
     mcpj="${p}/.mcp.json"
-    src="${src}$(file_meta "${mcpj}" | jq -c --arg l "project:${p}" '. + {label: $l}')"$'\n'
+    src="${src}$(file_meta_parsed "${mcpj}" | jq -c --arg l "project:${p}" '. + {label: $l}')"$'\n'
     if can_read_file "${mcpj}" && jq empty "${mcpj}" >/dev/null 2>&1; then
       srv="${srv}$(jq -c --arg src "${mcpj}" --arg p "${p}" "${JQLIB}"' (.mcpServers // {}) | mcp_list("project:" + $p; $src)' "${mcpj}")"$'\n'
     fi
   done
   while IFS= read -r key; do
     [[ -n "${key}" ]] || continue
+    fnote="$(plugin_fallback_note "${key}")"
     while IFS= read -r ip; do
       [[ -n "${ip}" ]] || continue
       for pj in "${ip}/.mcp.json" "${ip}/.claude-plugin/plugin.json"; do
         if [[ "${pj}" == */plugin.json && ! -e "${pj}" ]]; then continue; fi
-        src="${src}$(file_meta "${pj}" | jq -c --arg l "plugin:${key}" '. + {label: $l}')"$'\n'
+        src="${src}$(file_meta_parsed "${pj}" | jq -c --arg l "plugin:${key}" --arg n "${fnote}" \
+          '. + {label: $l} + (if $n != "" then {note: $n} else {} end)')"$'\n'
         if can_read_file "${pj}" && jq empty "${pj}" >/dev/null 2>&1; then
           srv="${srv}$(jq -c --arg src "${pj}" --arg k "${key}" "${JQLIB}"'
             (if (.mcpServers | type) == "object" then .mcpServers else (if input_filename | test("plugin.json$") then {} else . end) end)
@@ -622,7 +670,14 @@ collect_projects() {
 # ---- assemble ---------------------------------------------------------------
 SETTINGS_LINES="$(collect_settings)"
 
-emit() { printf '%s' "$2" | jq -c --arg k "$1" '{($k): .}'; }
+# emit KEY JSON: one {KEY: JSON} line; a collector with no or invalid output becomes an error object.
+emit() {
+  if [[ -n "$2" ]] && printf '%s' "$2" | jq empty >/dev/null 2>&1; then
+    printf '%s' "$2" | jq -c --arg k "$1" '{($k): .}'
+  else
+    jq -n -c --arg k "$1" '{($k): {error: "collector produced no output"}}'
+  fi
+}
 
 assemble() {
   emit collector "$(jq -n -c --argjson v "${SCHEMA_VERSION}" '{name: "cc-doctor-collect", schema_version: $v}')"
@@ -644,11 +699,20 @@ assemble() {
   emit wrappers "$(collect_wrappers | jq -s -c '.')"
 }
 
+doc="$(assemble | jq -s 'add')"
+if [[ -z "${doc}" ]]; then
+  echo "cc-doctor-collect: no document produced" >&2
+  exit 1
+fi
 if [[ -n "${out_file}" ]]; then
-  if ! assemble | jq -s 'add' >"${out_file}"; then
+  printf '%s\n' "${doc}" >"${out_file}" || {
     echo "cc-doctor-collect: cannot write ${out_file}" >&2
     exit 1
-  fi
+  }
 else
-  assemble | jq -s 'add'
+  printf '%s\n' "${doc}"
+fi
+if printf '%s' "${doc}" | jq -e 'any(.[]; type == "object" and keys == ["error"])' >/dev/null; then
+  echo "cc-doctor-collect: a collector produced no output (see the error objects)" >&2
+  exit 1
 fi

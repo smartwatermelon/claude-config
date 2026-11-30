@@ -287,6 +287,74 @@ write_leaky_settings() {
   jq -e .settings <<<"${output}" >/dev/null
 }
 
+@test "permission rules are redacted, kept readable, and still counted" {
+  S="FAKER-77aa88bb"
+  jq -n --arg s "${S}" '
+    {permissions: {allow: [("Bash(curl -H \"Authorization: Bearer " + $s + "\":*)"), ("Bash(TOKEN=" + $s + ":*)"), "Read"],
+                   ask: ["Bash(ls:*)"], deny: []}}' >"${HOME}/.claude/settings.json"
+  run --separate-stderr collect
+  [ "${status}" -eq 0 ]
+  [[ "${output}" != *"${S}"* ]]
+  run jq -r '.settings[] | select(.scope == "user") | [(.settings.permissions.allow | join("|")), (.permission_counts | "\(.allow)\(.ask)\(.deny)")] | join(" ")' <<<"${output}"
+  [ "${output}" = 'Bash(curl -H "Authorization: <redacted>":*)|Bash(TOKEN=<redacted>:*)|Read 310' ]
+}
+
+@test "redaction covers URL userinfo, user flags and key-like headers" {
+  S="FAKEU-55cc66dd"
+  jq -n --arg s "${S}" '
+    {hooks: {Stop: [{hooks: [
+      {type: "command", command: ("git clone https://me:" + $s + "@host.invalid/r")},
+      {type: "command", command: ("fetch -u me:" + $s + " host")},
+      {type: "command", command: ("fetch --user me:" + $s + " host")},
+      {type: "command", command: ("fetch -H \"X-Api-Key: " + $s + "\" host")},
+      {type: "command", command: ("fetch -H '"'"'X-Session-Token: " + $s + "'"'"' host")}]}]}}' >"${HOME}/.claude/settings.json"
+  run --separate-stderr collect
+  [ "${status}" -eq 0 ]
+  [[ "${output}" != *"${S}"* ]]
+  run jq -r '[.hooks.entries[] | select(.scope == "user") | .command] | join("|")' <<<"${output}"
+  [ "${output}" = 'git clone https://<redacted>@host.invalid/r|fetch -u <redacted> host|fetch --user <redacted> host|fetch -H "X-Api-Key: <redacted>" host|fetch -H '"'"'X-Session-Token: <redacted>'"'"' host' ]
+}
+
+@test "script_path is redacted" {
+  S="FAKEP-11ee22ff"
+  jq -n --arg s "${S}" '{hooks: {Stop: [{hooks: [{type: "command", command: ("/opt/x/run.sh?token=" + $s)}]}]}}' >"${HOME}/.claude/settings.json"
+  run --separate-stderr collect
+  [[ "${output}" != *"${S}"* ]]
+  run jq -r '.hooks.entries[] | select(.scope == "user") | .script_path' <<<"${output}"
+  [ "${output}" = "/opt/x/run.sh?token=<redacted>" ]
+}
+
+@test "malformed JSON sources are flagged as unparsed and the cache-glob fallback is noted" {
+  printf '{ bad' >"${HOME}/.claude.json"
+  printf '{ bad' >"${PROJ}/.mcp.json"
+  printf '{ bad' >"${HOME}/.claude/plugins/known_marketplaces.json"
+  printf '{ bad' >"${HOME}/.claude/plugins/installed_plugins.json"
+  run --separate-stderr collect
+  [ "${status}" -eq 0 ]
+  doc="${output}"
+  run jq -r '[.mcp.sources[] | select(.label == "claude.json" or (.label | startswith("project:"))) | "\(.parsed) \(.parse_error)"] | join(",")' <<<"${doc}"
+  [ "${output}" = "false true,false true" ]
+  run jq -r '[.plugins.known_marketplaces, .plugins.installed | "\(.parsed) \(.parse_error)"] | join(",")' <<<"${doc}"
+  [ "${output}" = "false true,false true" ]
+  run jq -r '.hooks.plugin_hook_files[] | select(.plugin == "plug@mp") | .note' <<<"${doc}"
+  [[ "${output}" == *"cache glob"* ]]
+}
+
+@test "a collector with no output becomes an error object and the run exits 1" {
+  export REAL_JQ_FOR_TEST
+  REAL_JQ_FOR_TEST="$(command -v jq)"
+  cat >"${FIX}/bin/jq" <<'EOF'
+#!/bin/sh
+case "$*" in *schema_version*) exit 1 ;; esac
+exec "$REAL_JQ_FOR_TEST" "$@"
+EOF
+  chmod +x "${FIX}/bin/jq"
+  run --separate-stderr collect
+  [ "${status}" -eq 1 ]
+  run jq -r '"\(.collector.error) \(.host | type)"' <<<"${output}"
+  [ "${output}" = "collector produced no output object" ]
+}
+
 @test "the script names no forbidden command" {
   run grep -nE '^[^#]*\b(sudo|launchctl|curl|wget|defaults write)\b' "${SCRIPT}"
   [ "${status}" -ne 0 ]
