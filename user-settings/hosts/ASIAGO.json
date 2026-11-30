@@ -14,5 +14,6 @@
   "skillOverrides": {
     "converging-issue-backlogs": "off",
     "rex": "off"
-  }
+  },
+  "model": "opus"
 }
