@@ -80,13 +80,14 @@ _subagent_input() {
   [ -z "${output}" ]
 }
 
-@test "stop: block message tells the model to stop, not to keep working" {
+@test "stop: block message routes to the user and a fresh session" {
   _write_transcript "${TMPD}/t.jsonl" 10 1000
   run env BUDGET_SESSION_TOKENS=9000 BUDGET_SESSION_WARN_TOKENS=99999999 \
     bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/t.jsonl")'"
   # A budget block that reads as "try harder" would deepen the hole it is
   # digging out of. It must route to the human and to a fresh session.
-  [[ "${output}" == *'Do NOT keep working'* ]]
+  [[ "${output}" == *'hand the user the decision'* ]]
+  [[ "${output}" == *'once per compaction segment'* ]]
   [[ "${output}" == *'FRESH session'* ]]
 }
 
@@ -528,15 +529,15 @@ COMPACT_FIXTURE="${BATS_TEST_DIRNAME}/fixtures/compaction/session-auto-compacted
   [ "${status}" -eq 2 ]
 }
 
-@test "default session ceiling is 30M" {
-  # Raised from 25M on 2026-10-08 (Andrew's decision). Warn is pinned out of
+@test "default session ceiling is 60M" {
+  # Raised from 30M on 2026-11-30 (owner's decision). Warn is pinned out of
   # the way so only the hard ceiling is under test.
-  _write_transcript "${TMPD}/under.jsonl" 1 29990000 # just under 30M
+  _write_transcript "${TMPD}/under.jsonl" 1 59990000 # just under 60M
   run env BUDGET_SESSION_WARN_TOKENS=99999999 \
     bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/under.jsonl")'"
   [ "${status}" -eq 0 ]
 
-  _write_transcript "${TMPD}/over.jsonl" 1 30010000 # just over 30M
+  _write_transcript "${TMPD}/over.jsonl" 1 60010000 # just over 60M
   run env BUDGET_SESSION_WARN_TOKENS=99999999 \
     bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/over.jsonl")'"
   [ "${status}" -eq 2 ]
@@ -615,4 +616,72 @@ FIXTURES="${BATS_TEST_DIRNAME}/fixtures/incident-91ef0da0"
   [ -f "${FIXTURES}/agent-a6447e0d-build-1-killed.jsonl" ]
   run bash -c "env BUDGET_SUBAGENT_TOKENS=2000000 \"${HOOK}\" <<<'$(_subagent_input "${FIXTURES}/agent-a6447e0d-build-1-killed.jsonl")'"
   [ "${status}" -eq 0 ]
+}
+
+# --- Stop: one warning per compaction segment --------------------------------
+
+# Append the hook's own notice, as the transcript would carry it.
+_notice_entry() {
+  jq -nc --arg m "x [budget-guard:session-notice] y" \
+    '{type:"user", message:{role:"user", content:$m}}'
+}
+
+_run_stop() {
+  run env BUDGET_SESSION_TOKENS="$2" BUDGET_SESSION_WARN_TOKENS=99999999 \
+    bash -c "\"${HOOK}\" <<<'$(_stop_input "$1")'"
+}
+
+@test "once: under the ceiling stays silent" {
+  _write_transcript "${TMPD}/t.jsonl" 10 1000
+  _run_stop "${TMPD}/t.jsonl" 11000
+  [ "${status}" -eq 0 ]
+  [ -z "${output}" ]
+}
+
+@test "once: first Stop over the ceiling warns" {
+  _write_transcript "${TMPD}/t.jsonl" 10 1000
+  _run_stop "${TMPD}/t.jsonl" 9000
+  [ "${status}" -eq 2 ]
+  [[ "${output}" == *'SESSION BUDGET EXCEEDED'* ]]
+}
+
+@test "once: second Stop over the ceiling in the same segment is silent" {
+  _write_transcript "${TMPD}/t.jsonl" 10 1000
+  _notice_entry >>"${TMPD}/t.jsonl"
+  _run_stop "${TMPD}/t.jsonl" 9000
+  [ "${status}" -eq 0 ]
+  [ -z "${output}" ]
+}
+
+@test "once: after a compaction boundary the segment warns again" {
+  _write_transcript "${TMPD}/t.jsonl" 2 1000
+  _notice_entry >>"${TMPD}/t.jsonl"
+  _boundary >>"${TMPD}/t.jsonl"
+  local i
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    jq -nc --arg r "after-${i}" \
+      '{requestId:$r, message:{usage:{cache_read_input_tokens:1000}}}' >>"${TMPD}/t.jsonl"
+  done
+  _run_stop "${TMPD}/t.jsonl" 9000
+  [ "${status}" -eq 2 ]
+  _notice_entry >>"${TMPD}/t.jsonl"
+  _run_stop "${TMPD}/t.jsonl" 9000
+  [ "${status}" -eq 0 ]
+}
+
+@test "once: a compact summary quoting the notice does not silence the new segment" {
+  _write_transcript "${TMPD}/t.jsonl" 2 1000
+  _boundary >>"${TMPD}/t.jsonl"
+  jq -nc '{type:"user", isCompactSummary:true, message:{role:"user", content:"[budget-guard:session-notice]"}}' >>"${TMPD}/t.jsonl"
+  jq -nc '{requestId:"a", message:{usage:{cache_read_input_tokens:10000}}}' >>"${TMPD}/t.jsonl"
+  _run_stop "${TMPD}/t.jsonl" 9000
+  [ "${status}" -eq 2 ]
+}
+
+@test "once: the env override still moves the ceiling" {
+  _write_transcript "${TMPD}/t.jsonl" 10 1000
+  _run_stop "${TMPD}/t.jsonl" 10000
+  [ "${status}" -eq 0 ]
+  _run_stop "${TMPD}/t.jsonl" 9999
+  [ "${status}" -eq 2 ]
 }
