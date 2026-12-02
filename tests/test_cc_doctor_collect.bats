@@ -10,7 +10,7 @@ setup() {
   FIX="$(mktemp -d "${TMPDIR:-/tmp}/ccdoc.XXXXXX")"
   export HOME="${FIX}/home"
   export CC_DOCTOR_MANAGED_DIR="${FIX}/managed"
-  unset XDG_CONFIG_HOME GIT_CONFIG_GLOBAL
+  unset XDG_CONFIG_HOME GIT_CONFIG_GLOBAL CLAUDE_CONFIG_DIR
   PROJ="${FIX}/proj"
   mkdir -p "${HOME}/.claude/rules" "${HOME}/.claude/docs" "${HOME}/.claude/skills/alpha" \
     "${HOME}/.claude/agents" "${HOME}/.config/claude-code" "${HOME}/githooks" \
@@ -72,6 +72,8 @@ teardown() {
 }
 
 collect() { "${SCRIPT}" --project "${PROJ}" "$@"; }
+# collect_cfg VALUE: collect with CLAUDE_CONFIG_DIR=VALUE (an empty VALUE sets it empty).
+collect_cfg() { local v="$1"; shift; CLAUDE_CONFIG_DIR="${v}" "${SCRIPT}" --project "${PROJ}" "$@"; }
 
 @test "output is one JSON document with the expected top-level keys" {
   run --separate-stderr collect
@@ -202,6 +204,120 @@ write_leaky_settings() {
   [ "${output}" = "s.js --password <redacted>" ]
   run jq -r '.mcp.policy[] | select(.scope == "managed") | .deniedMcpServers[0].serverName' <<<"${mcp}"
   [ "${output}" = "bad" ]
+}
+
+# write_state FILE NAME: a state file with one user-scope MCP server NAME.
+write_state() {
+  jq -n --arg n "$2" '{mcpServers: {($n): {command: "x"}}}' >"$1"
+}
+
+@test "config dir: CLAUDE_CONFIG_DIR set uses its .claude.json and records the stale ~/.claude.json" {
+  CFG="${FIX}/cfg"
+  mkdir -p "${CFG}"
+  write_state "${CFG}/.claude.json" live1
+  jq -n --arg s "${SECRET}" '{mcpServers: {stale1: {command: "x", env: {K: $s}}}}' >"${HOME}/.claude.json"
+  run --separate-stderr collect_cfg "${CFG}"
+  [ "${status}" -eq 0 ]
+  doc="${output}"
+  run jq -r '[.mcp.servers[] | select(.scope == "user") | .name] | join(",")' <<<"${doc}"
+  [ "${output}" = "live1" ]
+  run jq -r '.mcp.state_file | "\(.path) \(.used_because)"' <<<"${doc}"
+  [ "${output}" = "${CFG}/.claude.json CLAUDE_CONFIG_DIR is set" ]
+  run jq -r '.mcp.state_file.stale_candidate | "\(.path) \(.bytes | type) \(.mtime_epoch | type) \(keys | join(","))"' <<<"${doc}"
+  [ "${output}" = "${HOME}/.claude.json number number bytes,mtime,mtime_epoch,path" ]
+  [[ "${doc}" != *stale1* ]]
+  run jq -r '.host.config_dir | "\(.path) \(.source)"' <<<"${doc}"
+  [ "${output}" = "${CFG} CLAUDE_CONFIG_DIR" ]
+}
+
+@test "config dir: CLAUDE_CONFIG_DIR also moves settings, plugins and instruction files" {
+  CFG="${FIX}/cfg"
+  mkdir -p "${CFG}"
+  printf '{"permissions":{"deny":["WebFetch"]}}\n' >"${CFG}/settings.json"
+  printf 'cfg\n' >"${CFG}/CLAUDE.md"
+  run --separate-stderr collect_cfg "${CFG}"
+  doc="${output}"
+  run jq -r '.settings[] | select(.scope == "user") | .path' <<<"${doc}"
+  [ "${output}" = "${CFG}/settings.json" ]
+  run jq -r '.instructions[] | select(.kind == "claude-md" and .scope == "user") | .path' <<<"${doc}"
+  [ "${output}" = "${CFG}/CLAUDE.md" ]
+  run jq -r '.plugins.installed.path' <<<"${doc}"
+  [ "${output}" = "${CFG}/plugins/installed_plugins.json" ]
+}
+
+@test "config dir: unset or empty uses ~/.claude.json and records no stale candidate" {
+  write_state "${HOME}/.claude.json" home1
+  for v in unset empty; do
+    if [ "${v}" = empty ]; then run --separate-stderr collect_cfg ""; else run --separate-stderr collect; fi
+    doc="${output}"
+    run jq -r '[.mcp.servers[] | select(.scope == "user") | .name] | join(",")' <<<"${doc}"
+    [ "${output}" = "home1" ]
+    run jq -r '.mcp.state_file | "\(.path) \(.stale_candidate)"' <<<"${doc}"
+    [ "${output}" = "${HOME}/.claude.json null" ]
+    run jq -r '.host.config_dir | "\(.path) \(.source)"' <<<"${doc}"
+    [ "${output}" = "${HOME}/.claude default" ]
+  done
+}
+
+@test "config dir: set but its .claude.json is absent does not fall back to ~/.claude.json" {
+  CFG="${FIX}/cfg"
+  mkdir -p "${CFG}"
+  write_state "${HOME}/.claude.json" stale1
+  run --separate-stderr collect_cfg "${CFG}"
+  doc="${output}"
+  run jq -r '[.mcp.servers[] | select(.scope == "user")] | length' <<<"${doc}"
+  [ "${output}" = "0" ]
+  run jq -r '.mcp.state_file | "\(.readable) \(.stale_candidate.path)"' <<<"${doc}"
+  [ "${output}" = "false ${HOME}/.claude.json" ]
+}
+
+@test "mcp: local-scope servers of every project in the state file are collected" {
+  jq -n '{projects: {"/some/where": {mcpServers: {a: {command: "x"}, b: {command: "y"}}}, "/other": {}}}' >"${HOME}/.claude.json"
+  run --separate-stderr "${SCRIPT}"
+  run jq -r '[.mcp.servers[] | "\(.scope):\(.name)"] | sort | join(",")' <<<"${output}"
+  [ "${output}" = "local:/some/where:a,local:/some/where:b" ]
+}
+
+@test "mcp: tokens in env, headers, args and URLs never appear; names are kept" {
+  T="FAKEMCP-31c4e9a2"
+  jq -n --arg t "${T}" '{mcpServers: {
+    s1: {command: "npx", args: ["-y", ("https://h.example/x?token=" + $t), ("https://me:" + $t + "@h.example/y"), "--token", $t],
+         env: {MY_TOKEN: $t}},
+    s2: {type: "http", url: ("https://h.example/sse?api_key=" + $t + "&x=1"), headers: {"X-Custom": $t}},
+    s3: {type: "http", url: ("https://me:" + $t + "@h.example/z")}}}' >"${HOME}/.claude.json"
+  run --separate-stderr collect
+  [ "${status}" -eq 0 ]
+  [[ "${output}" != *"${T}"* ]]
+  [[ "${stderr}" != *"${T}"* ]]
+  run jq -r '.mcp.servers[] | select(.name == "s1") | "\(.env | keys | join(",")) \(.env.MY_TOKEN)"' <<<"${output}"
+  [ "${output}" = "MY_TOKEN <redacted>" ]
+}
+
+@test "plugins: synced store is collected as its own labelled source" {
+  B="${HOME}/.claude/plugins/synced/bucket1"
+  mkdir -p "${B}/alpha/.claude-plugin" "${B}/beta"
+  jq -n '{lastUpdated: 1, plugins: [{pluginId: "plugin_A", name: "alpha", version: "0042", marketplaceName: "mk", installationPreference: "available"}]}' >"${B}/manifest.json"
+  jq -n '{server_plugin_id: "plugin_A", marketplace_name: "mk", installation_preference: "available"}' >"${B}/alpha.meta.json"
+  jq -n '{server_plugin_id: "plugin_B", marketplace_name: "mk", installation_preference: "enabled"}' >"${B}/beta.meta.json"
+  run --separate-stderr collect
+  [ "${status}" -eq 0 ]
+  doc="${output}"
+  run jq -r '.plugins.synced.source' <<<"${doc}"
+  [ "${output}" = "plugins/synced (claude.ai sync); not enabledPlugins" ]
+  run jq -r '.plugins.synced.entries[] | select(.name == "alpha") | "\(.id) \(.version) \(.installation_preference) \(.enabled) \(.path)"' <<<"${doc}"
+  [ "${output}" = "plugin_A 0042 available null ${B}/alpha" ]
+  run jq -r '.plugins.synced.entries[] | select(.name == "beta") | "\(.id) \(.version) \(.installation_preference)"' <<<"${doc}"
+  [ "${output}" = "plugin_B null enabled" ]
+  run jq -r '.plugins.synced.entries | length' <<<"${doc}"
+  [ "${output}" = "2" ]
+  run jq -r '[.plugins.enabled[].enabledPlugins | keys[]] | join(",")' <<<"${doc}"
+  [ "${output}" = "off@mp,plug@mp" ]
+}
+
+@test "plugins: absent synced store is recorded, not skipped" {
+  run --separate-stderr collect
+  run jq -r '.plugins.synced | "\(.readable) \(.reason) \(.entries | length)"' <<<"${output}"
+  [ "${output}" = "false absent 0" ]
 }
 
 @test "instructions: path, bytes, sha256, no contents" {
