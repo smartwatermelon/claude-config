@@ -28,6 +28,10 @@ Usage: cc-doctor-collect.sh [--out FILE] [--project DIR ...]
   --out FILE      write the JSON to FILE (default: stdout)
   --project DIR   also collect project-scope sources of DIR (repeatable)
 
+Env: CLAUDE_CONFIG_DIR, when non-empty, replaces ~/.claude and holds the live
+  .claude.json (as in Claude Code); otherwise ~/.claude.json is read. If both
+  files exist the other one is recorded as mcp.state_file.stale_candidate
+  (path, mtime, size only; never parsed).
 Env (for tests): CC_DOCTOR_MANAGED_DIR overrides
   "/Library/Application Support/ClaudeCode".
 
@@ -95,10 +99,23 @@ command -v jq >/dev/null 2>&1 || {
 }
 
 MANAGED_DIR="${CC_DOCTOR_MANAGED_DIR:-/Library/Application Support/ClaudeCode}"
-CLAUDE_DIR="${HOME}/.claude"
+# Claude Code's rule: a non-empty CLAUDE_CONFIG_DIR replaces ~/.claude and moves .claude.json inside it.
+if [[ -n "${CLAUDE_CONFIG_DIR:-}" ]]; then
+  CLAUDE_DIR="${CLAUDE_CONFIG_DIR}"
+  while [[ "${CLAUDE_DIR}" != "/" && "${CLAUDE_DIR}" == */ ]]; do CLAUDE_DIR="${CLAUDE_DIR%/}"; done
+  CLAUDE_JSON="${CLAUDE_DIR}/.claude.json"
+  STALE_JSON="${HOME}/.claude.json"
+  CONFIG_SOURCE="CLAUDE_CONFIG_DIR"
+  STATE_REASON="CLAUDE_CONFIG_DIR is set"
+else
+  CLAUDE_DIR="${HOME}/.claude"
+  CLAUDE_JSON="${HOME}/.claude.json"
+  STALE_JSON=""
+  CONFIG_SOURCE="default"
+  STATE_REASON="CLAUDE_CONFIG_DIR is unset or empty; default ~/.claude.json"
+fi
 PLUGDIR="${CLAUDE_DIR}/plugins"
 INSTALLED="${PLUGDIR}/installed_plugins.json"
-CLAUDE_JSON="${HOME}/.claude.json"
 US=$'\037'
 TILDE='~'
 
@@ -137,7 +154,7 @@ def redargs:
          then "<redacted>"
        elif ($v | secret_flag) and ($v | contains("=")) then ($v | sub("=.*$"; "=<redacted>"))
        elif ($v | test("bearer |^authorization:|api[_-]?key"; "i")) then "<redacted>"
-       else $v end];
+       else ($v | redcmd) end];
 def hostof: sub("^[A-Za-z][A-Za-z0-9+.-]*://"; "") | sub("[/?#].*$"; "") | sub("^[^@]*@"; "");
 def keysonly: if type == "object" then map_values("<redacted>") else null end;
 def mcp_redact:
@@ -451,6 +468,38 @@ collect_git_hooks() {
 }
 
 # ---- 4. plugins -------------------------------------------------------------
+# collect_synced: the plugins/synced store (claude.ai sync), its own source; says nothing about enabled.
+collect_synced() {
+  local root="${PLUGDIR}/synced" bucket m name one lines=""
+  if ! can_read_dir "${root}"; then
+    jq -n -c --arg d "${root}" --arg r "$([[ -e "${root}" ]] && echo unreadable || echo absent)" \
+      '{source: "plugins/synced (claude.ai sync); not enabledPlugins", path: $d, readable: false, reason: $r, entries: []}'
+    return 0
+  fi
+  for bucket in "${root}"/*/; do
+    [[ -d "${bucket}" ]] || continue
+    bucket="${bucket%/}"
+    for m in "${bucket}"/*.meta.json; do
+      [[ -f "${m}" ]] || continue
+      name="${m##*/}"
+      name="${name%.meta.json}"
+      one="$(jq -c --arg n "${name}" --arg b "${bucket}" --arg p "${bucket}/${name}" --arg dir "$([[ -d "${bucket}/${name}" ]] && echo true || echo false)" \
+        --slurpfile mf "$(can_read_file "${bucket}/manifest.json" && jq empty "${bucket}/manifest.json" 2>/dev/null && printf '%s' "${bucket}/manifest.json" || printf '/dev/null')" '
+        (if type == "object" then . else {} end) as $m
+        | ([$mf[0] | (.plugins // []) | if type == "array" then .[] else empty end | select(type == "object" and .pluginId == $m.server_plugin_id)] | first // {}) as $e
+        | {name: $n, id: ($m.server_plugin_id // null), version: ($e.version // null),
+           marketplace: ($m.marketplace_name // null), installation_preference: ($m.installation_preference // null),
+           enabled: null, path: $p, dir_present: ($dir == "true"), bucket: $b}' "${m}" 2>/dev/null)" || one=""
+      [[ -n "${one}" ]] ||
+        one="$(jq -n -c --arg n "${name}" --arg p "${bucket}/${name}" '{name: $n, path: $p, readable: false, reason: "unparseable meta.json"}')"
+      lines="${lines}${one}"$'\n'
+    done
+  done
+  printf '%s' "${lines}" | jq -s -c --arg d "${root}" \
+    '{source: "plugins/synced (claude.ai sync); not enabledPlugins", path: $d, readable: true, reason: null,
+      note: "enabled is null: the synced store records installation_preference only", entries: .}'
+}
+
 collect_plugins() {
   local enabled known installed disk mk="${PLUGDIR}/known_marketplaces.json" cache="${PLUGDIR}/cache" lines="" d
   enabled="$(printf '%s\n' "${SETTINGS_LINES}" | jq -c -s '
@@ -486,7 +535,8 @@ collect_plugins() {
       '{path: $d, readable: false, reason: $r, entries: []}')"
   fi
   jq -n -c --argjson e "${enabled}" --argjson k "${known}" --argjson i "${installed}" --argjson d "${disk}" \
-    '{enabled: $e, known_marketplaces: $k, installed: $i, on_disk: $d}'
+    --argjson y "$(collect_synced)" \
+    '{enabled: $e, known_marketplaces: $k, installed: $i, on_disk: $d, synced: $y}'
 }
 
 # ---- 5. MCP servers ---------------------------------------------------------
@@ -497,11 +547,12 @@ collect_mcp() {
     cj_ok=true
     srv="${srv}$(jq -c --arg src "${CLAUDE_JSON}" "${JQLIB}"' (.mcpServers // {}) | mcp_list("user"; $src)' "${CLAUDE_JSON}")"$'\n'
   fi
+  if [[ "${cj_ok}" == true ]]; then
+    srv="${srv}$(jq -c --arg src "${CLAUDE_JSON}" "${JQLIB}"'
+      (try (.projects | to_entries[]) catch empty) | . as $e
+      | ($e.value | if type == "object" then (.mcpServers // {}) else {} end) | mcp_list("local:" + $e.key; $src)' "${CLAUDE_JSON}")"$'\n'
+  fi
   for p in ${projects[@]+"${projects[@]}"}; do
-    if [[ "${cj_ok}" == true ]]; then
-      srv="${srv}$(jq -c --arg src "${CLAUDE_JSON}" --arg p "${p}" "${JQLIB}"'
-        (try (.projects[$p].mcpServers // {}) catch {}) | mcp_list("local:" + $p; $src)' "${CLAUDE_JSON}")"$'\n'
-    fi
     mcpj="${p}/.mcp.json"
     src="${src}$(file_meta_parsed "${mcpj}" | jq -c --arg l "project:${p}" '. + {label: $l}')"$'\n'
     if can_read_file "${mcpj}" && jq empty "${mcpj}" >/dev/null 2>&1; then
@@ -532,8 +583,14 @@ collect_mcp() {
         | with_entries(select(.value != null))
         | with_entries(if (.value | type) == "array" then .value |= map(if type == "object" and (.serverCommand | type) == "array" then .serverCommand |= redargs else . end) else . end)) as $p
      | select(($p | length) > 0) | {scope: $f.scope, path: $f.path, project: $f.project} + $p]')"
+  local stale="null" sf
+  if [[ -n "${STALE_JSON}" && -e "${STALE_JSON}" ]]; then
+    stale="$(file_meta "${STALE_JSON}" | jq -c '{path, mtime_epoch, mtime, bytes}')"
+  fi
+  sf="$(file_meta_parsed "${CLAUDE_JSON}" | jq -c --arg r "${STATE_REASON}" --argjson st "${stale}" \
+    '{path, readable, absent_reason: .reason, parsed, parse_error, used_because: $r, stale_candidate: $st}')"
   jq -n -c --argjson s "$(printf '%s' "${src}" | jq -s -c '.')" --argjson v "$(printf '%s' "${srv}" | jq -s -c '.')" \
-    --argjson p "${policy}" '{sources: $s, servers: $v, policy: $p}'
+    --argjson p "${policy}" --argjson sf "${sf}" '{state_file: $sf, sources: $s, servers: $v, policy: $p}'
 }
 
 # ---- 6. instruction files ---------------------------------------------------
@@ -652,11 +709,12 @@ collect_host() {
     cv=""
   fi
   jq -n -c --arg hn "${hn}" --arg mv "${mv}" --arg cv "${cv}" --arg cvp "${cvp}" --argjson ok "${ok}" --arg note "${note}" \
-    --arg ts "$(date '+%Y-%m-%dT%H:%M:%S%z')" --arg tz "$(date '+%Z')" --arg home "${HOME}" --arg os "$(uname -s)" '
+    --arg ts "$(date '+%Y-%m-%dT%H:%M:%S%z')" --arg tz "$(date '+%Z')" --arg home "${HOME}" --arg os "$(uname -s)" \
+    --arg cd "${CLAUDE_DIR}" --arg cs "${CONFIG_SOURCE}" '
     def nn: if . == "" then null else . end;
     {hostname: ($hn | nn), os: $os, macos_version: ($mv | nn),
      claude_version: {readable: $ok, path: ($cvp | nn), value: ($cv | nn), timeout_seconds: 10, note: ($note | nn)},
-     timestamp: $ts, timezone: $tz, home: $home}'
+     timestamp: $ts, timezone: $tz, home: $home, config_dir: {path: $cd, source: $cs}}'
 }
 
 collect_projects() {
