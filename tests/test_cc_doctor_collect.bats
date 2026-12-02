@@ -318,9 +318,10 @@ write_state() {
   B="${HOME}/.claude/plugins/synced/bucket1"
   mkdir -p "${B}"
   printf '{ bad' >"${B}/broken.meta.json"
+  : >"${B}/empty.meta.json"
   run --separate-stderr collect
-  run jq -r '.plugins.synced.entries[] | "\(.name) \(.readable) \(.reason)"' <<<"${output}"
-  [ "${output}" = "broken false unparseable meta.json" ]
+  run jq -r '[.plugins.synced.entries[] | "\(.name) \(.readable) \(.reason)"] | sort | join(",")' <<<"${output}"
+  [ "${output}" = "broken false unparseable meta.json,empty false unparseable meta.json" ]
 }
 
 @test "plugins: absent synced store is recorded, not skipped" {

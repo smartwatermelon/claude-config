@@ -489,7 +489,8 @@ collect_synced() {
         | ([$mf[0] | (.plugins // []) | if type == "array" then .[] else empty end | select(type == "object" and .pluginId == $m.server_plugin_id)] | first // {}) as $e
         | {name: $n, id: ($m.server_plugin_id // null), version: ($e.version // null),
            marketplace: ($m.marketplace_name // null), installation_preference: ($m.installation_preference // null),
-           enabled: null, path: $p, dir_present: ($dir == "true"), bucket: $b}' "${m}" 2>/dev/null)" ||
+           enabled: null, path: $p, dir_present: ($dir == "true"), bucket: $b}' "${m}" 2>/dev/null)" || one=""
+      [[ -n "${one}" ]] ||
         one="$(jq -n -c --arg n "${name}" --arg p "${bucket}/${name}" '{name: $n, path: $p, readable: false, reason: "unparseable meta.json"}')"
       lines="${lines}${one}"$'\n'
     done
