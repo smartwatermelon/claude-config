@@ -470,7 +470,7 @@ collect_git_hooks() {
 # ---- 4. plugins -------------------------------------------------------------
 # collect_synced: the plugins/synced store (claude.ai sync), its own source; says nothing about enabled.
 collect_synced() {
-  local root="${PLUGDIR}/synced" bucket m name lines=""
+  local root="${PLUGDIR}/synced" bucket m name one lines=""
   if ! can_read_dir "${root}"; then
     jq -n -c --arg d "${root}" --arg r "$([[ -e "${root}" ]] && echo unreadable || echo absent)" \
       '{source: "plugins/synced (claude.ai sync); not enabledPlugins", path: $d, readable: false, reason: $r, entries: []}'
@@ -483,13 +483,15 @@ collect_synced() {
       [[ -f "${m}" ]] || continue
       name="${m##*/}"
       name="${name%.meta.json}"
-      lines="${lines}$(jq -c --arg n "${name}" --arg b "${bucket}" --arg p "${bucket}/${name}" --arg dir "$([[ -d "${bucket}/${name}" ]] && echo true || echo false)" \
+      one="$(jq -c --arg n "${name}" --arg b "${bucket}" --arg p "${bucket}/${name}" --arg dir "$([[ -d "${bucket}/${name}" ]] && echo true || echo false)" \
         --slurpfile mf "$(can_read_file "${bucket}/manifest.json" && jq empty "${bucket}/manifest.json" 2>/dev/null && printf '%s' "${bucket}/manifest.json" || printf '/dev/null')" '
         (if type == "object" then . else {} end) as $m
         | ([$mf[0] | (.plugins // []) | if type == "array" then .[] else empty end | select(type == "object" and .pluginId == $m.server_plugin_id)] | first // {}) as $e
         | {name: $n, id: ($m.server_plugin_id // null), version: ($e.version // null),
            marketplace: ($m.marketplace_name // null), installation_preference: ($m.installation_preference // null),
-           enabled: null, path: $p, dir_present: ($dir == "true"), bucket: $b}' "${m}" 2>/dev/null)"$'\n'
+           enabled: null, path: $p, dir_present: ($dir == "true"), bucket: $b}' "${m}" 2>/dev/null)" ||
+        one="$(jq -n -c --arg n "${name}" --arg p "${bucket}/${name}" '{name: $n, path: $p, readable: false, reason: "unparseable meta.json"}')"
+      lines="${lines}${one}"$'\n'
     done
   done
   printf '%s' "${lines}" | jq -s -c --arg d "${root}" \

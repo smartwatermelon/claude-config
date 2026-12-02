@@ -314,6 +314,15 @@ write_state() {
   [ "${output}" = "off@mp,plug@mp" ]
 }
 
+@test "plugins: a malformed synced meta.json is recorded, not dropped" {
+  B="${HOME}/.claude/plugins/synced/bucket1"
+  mkdir -p "${B}"
+  printf '{ bad' >"${B}/broken.meta.json"
+  run --separate-stderr collect
+  run jq -r '.plugins.synced.entries[] | "\(.name) \(.readable) \(.reason)"' <<<"${output}"
+  [ "${output}" = "broken false unparseable meta.json" ]
+}
+
 @test "plugins: absent synced store is recorded, not skipped" {
   run --separate-stderr collect
   run jq -r '.plugins.synced | "\(.readable) \(.reason) \(.entries | length)"' <<<"${output}"
