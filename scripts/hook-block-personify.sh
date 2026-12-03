@@ -37,7 +37,7 @@
 #
 # `gh api` is gated when it sends a field named `body` or runs a GraphQL
 # mutation with a body argument (claude-config#548). The one verifiable form
-# is `-F body=@/absolute/path`; every inline value, and every GraphQL body,
+# is `-F body=@/absolute/path` (GraphQL: body:$var); every inline value
 # blocks. NOT covered: `--input <json>`, which carries the body inside a JSON
 # document; blocking it outright would also block ruleset and protection
 # writes that carry no prose.
@@ -358,8 +358,8 @@ gh_more_re="${_sep}${_wrap}${_path}gh[[:space:]]+(-[^[:space:]]+[[:space:]]+${_o
 _api_body_re="[[:space:]](-f|-F|--field|--raw-field)(=|[[:space:]]+)?[\"']?body=[^[:space:]]*"
 
 # A GraphQL mutation that sets a body argument (addComment, addPullRequestReview
-# and friends) carries its text inside the query string. There is no file form
-# to verify: `-F query=@file` is already refused by hook-block-api-merge.sh.
+# and friends) carries text in the query or a variable (_verify_gql_body).
+# `-F query=@file` is refused by hook-block-api-merge.sh.
 _gql_body_re="mutation.*[^[:alnum:]_]body[[:space:]]*:"
 
 # Split the line into segments at command separators, so each gated invocation
@@ -1309,12 +1309,13 @@ _gql_has_body() {
 # posts the literal string and is inline text like any other value.
 _verify_api_segment() {
   local seg="$1" surface="API body" m flag val matches cap_kind
-  _destination_for_segment "${seg}" api "${surface}"
-  cap_kind="$(_api_cap_kind "${seg}")"
   # GraphQL names its target by node id, so it has no route and is never exempt.
   if _gql_has_body "${seg}"; then
-    _deny "GraphQL mutation carries its body inline; use gh pr/issue comment --body-file" "${surface}"
+    _verify_gql_body "${seg}"
+    return 0
   fi
+  _destination_for_segment "${seg}" api "${surface}"
+  cap_kind="$(_api_cap_kind "${seg}")"
   # As in _verify_segment: an exempt destination passes in any form (#698).
   _dest_exempt "${cap_kind}" && return 0
   # A review with no event stays pending, seen only by Andrew until he submits it: lint only.
@@ -1334,6 +1335,189 @@ _verify_api_segment() {
       _deny "text given inline; only -F body=@<absolute path> can be verified" "${surface}"
     _verify_path "${val#@}" "${surface}" "${cap_kind}"
   done <<<"${matches}"
+}
+
+# The one GraphQL body form that can pass, named in every deny below.
+_GQL_FORM="write the mutation on one line in -f query='...', set body:\$var, and pass -F var=@<approved absolute path>"
+
+# Top-level field names of a one-line mutation, one per line, through any alias. `!` when the shape is not one mutation.
+_gql_top_fields() {
+  printf '%s\n' "$1" | LC_ALL=C awk '
+    function skipstr() {
+      if (substr(s, i, 3) == "\"\"\"") {
+        j = index(substr(s, i + 3), "\"\"\"")
+        if (!j) { bad = 1; i = n + 1; return }
+        i = i + 3 + j + 2; return
+      }
+      i++
+      while (i <= n) {
+        c = substr(s, i, 1)
+        if (c == "\\") { i += 2; continue }
+        i++
+        if (c == "\"") return
+      }
+      bad = 1
+    }
+    {
+      s = $0; n = length(s); i = 1; bad = 0; depth = 0; started = 0; done = 0
+      while (i <= n && substr(s, i, 1) ~ /[ \t,]/) i++
+      if (substr(s, i, 8) != "mutation" || substr(s, i + 8, 1) ~ /[A-Za-z0-9_]/) { print "!"; exit }
+      i += 8
+      while (i <= n) {
+        c = substr(s, i, 1)
+        if (c == "\"") { skipstr(); continue }
+        # A second operation or a fragment after the first: not one mutation.
+        if (done) { if (c !~ /[ \t,]/) { print "!"; exit }; i++; continue }
+        if (c == "(" || c == "[") { depth++; i++; continue }
+        if (c == ")" || c == "]") { depth--; i++; continue }
+        if (c == "{") { depth++; if (depth == 1) started = 1; i++; continue }
+        if (c == "}") { depth--; if (started && depth == 0) done = 1; i++; continue }
+        if (started && depth == 1 && c == "@") {
+          i++; if (match(substr(s, i), /^[A-Za-z_][A-Za-z0-9_]*/)) i += RLENGTH
+          continue
+        }
+        if (started && depth == 1 && c ~ /[A-Za-z_]/) {
+          match(substr(s, i), /^[A-Za-z_][A-Za-z0-9_]*/); w = substr(s, i, RLENGTH); i += RLENGTH
+          k = i; while (k <= n && substr(s, k, 1) ~ /[ \t]/) k++
+          if (substr(s, k, 1) == ":") {
+            k++; while (k <= n && substr(s, k, 1) ~ /[ \t]/) k++
+            if (!match(substr(s, k), /^[A-Za-z_][A-Za-z0-9_]*/)) { print "!"; exit }
+            w = substr(s, k, RLENGTH); i = k + RLENGTH
+          }
+          print w; continue
+        }
+        i++
+      }
+      if (bad || !done || depth != 0) print "!"
+    }'
+}
+
+# Length cap kind for one mutation field name, into GQL_KIND.
+_gql_cap_kind() {
+  case "$1" in
+    updateDiscussion | createDiscussion | updateIssue | createIssue) GQL_KIND="issue" ;;
+    updatePullRequest | createPullRequest) GQL_KIND="pr" ;;
+    addPullRequestReviewThreadReply | addPullRequestReviewComment | addPullRequestReviewThread) GQL_KIND="line-comment" ;;
+    *) GQL_KIND="pr-comment" ;;
+  esac
+}
+
+# Andrew, 2026-12-03: a GraphQL body always routes as review.
+# Each body: is body:$var, from one approved -F var=@<abs file>.
+_verify_gql_body() {
+  local seg="$1" surface="GraphQL body" i d kv key val flag query="" nq=0 multi=0 name path cap_kind n at
+  local -a fkey=() fflag=() fval=() names=() fields=() all=() vars=() kinds=()
+  # Only for the stage hint in _deny; check gets no --repo/--dir, so it uses rule 3 (review).
+  DEST_DIR="${CD_DIR:-${hook_cwd}}"
+  DEST_REPO=""
+  DEST_ALSO_CWD=0
+  [[ "${_scan}" != *$'\n'* ]] || multi=1
+  _load_words "${seg}" || _deny "GraphQL mutation: the hook could not read this command's words; ${_GQL_FORM}" "${surface}"
+  # $, a backtick, a glob or an unclosed quote: an unquoted expansion can even add fields the hook never sees.
+  for ((i = 0; i < ${#W_TAG[@]}; i++)); do
+    [[ "${W_TAG[i]}" != "OK" ]] || continue
+    ((multi == 0)) ||
+      _deny "GraphQL mutation: the query spans lines, or a word holds \$, a backtick or a glob; ${_GQL_FORM}" "${surface}"
+    _deny "GraphQL mutation: '${W_RAW[i]}' holds \$, a backtick, a glob or an unclosed quote; write every field literally; ${_GQL_FORM}" "${surface}"
+  done
+  for ((i = 0; i < ${#W_DEC[@]}; i++)); do
+    d="${W_DEC[i]}"
+    case "${d}" in
+      -f | --raw-field | -F | --field)
+        flag="${d}"
+        i=$((i + 1))
+        kv="${W_DEC[i]:-}"
+        ;;
+      --raw-field=* | --field=*) flag="${d%%=*}" kv="${d#*=}" ;;
+      # gh reads -F=b=@x as -F b=@x.
+      -f?* | -F?*)
+        flag="${d:0:2}"
+        kv="${d:2}"
+        kv="${kv#=}"
+        ;;
+      # A cluster (-iF b=@x) can hide a second field from this count.
+      -[!-]?*) _deny "GraphQL mutation: '${d}' joins short flags; write each flag separately; ${_GQL_FORM}" "${surface}" ;;
+      *) continue ;;
+    esac
+    [[ "${kv}" == *=* ]] || continue
+    key="${kv%%=*}"
+    val="${kv#*=}"
+    case "${flag}" in
+      -F | --field) flag=typed ;;
+      *) flag=raw ;;
+    esac
+    if [[ "${key}" == query ]]; then
+      nq=$((nq + 1))
+      query="${val}"
+      [[ "${val}" != @* ]] ||
+        _deny "GraphQL mutation: query=@file cannot be read here; ${_GQL_FORM}" "${surface}"
+      continue
+    fi
+    fkey+=("${key}")
+    fflag+=("${flag}")
+    fval+=("${val}")
+  done
+  ((nq == 1)) || {
+    ((nq == 0 && multi == 1)) && _deny "GraphQL mutation: the query is not on the gh api line; ${_GQL_FORM}" "${surface}"
+    _deny "GraphQL mutation: this call gives ${nq} query fields, not one; ${_GQL_FORM}" "${surface}"
+  }
+  # _gql_has_body saw a body in the whole command; it must be in this call's own one-line query.
+  grep -qE -- "${_gql_body_re}" <<<"${query}" ||
+    _deny "GraphQL mutation: its body: is outside this call's one-line query; ${_GQL_FORM}" "${surface}"
+  # Case-blind, so a Body: counts too; matching too much only blocks. `$body:` declares a variable, not an argument.
+  mapfile -t all < <(grep -oiE -- '[^[:alnum:]_$]body[[:space:]]*:' <<<" ${query}" || true)
+  mapfile -t vars < <(grep -oiE -- '[^[:alnum:]_$]body[[:space:]]*:[[:space:]]*\$[A-Za-z_][A-Za-z0-9_]*' <<<" ${query}" || true)
+  # A literal, block string or object after body: has no file to hash.
+  ((${#vars[@]} == ${#all[@]})) ||
+    _deny "GraphQL mutation: a body: argument is not a \$variable; ${_GQL_FORM}" "${surface}"
+  for name in "${vars[@]}"; do
+    name="${name##*\$}"
+    [[ " ${names[*]} " == *" ${name} "* ]] || names+=("${name}")
+  done
+  mapfile -t fields < <(_gql_top_fields "${query}" || true)
+  ((${#fields[@]} > 0)) ||
+    _deny "GraphQL mutation: the hook could not find its mutation fields; ${_GQL_FORM}" "${surface}"
+  # The strictest cap among the fields: the file must pass the check under every kind they map to.
+  for d in "${fields[@]}"; do
+    case "${d}" in
+      '!') _deny "GraphQL mutation: the query is not one plain mutation (a second operation, fragment or unclosed string); ${_GQL_FORM}" "${surface}" ;;
+      # A review with its body publishes on submit; Andrew submits reviews in the UI.
+      addPullRequestReview | submitPullRequestReview)
+        _deny "GraphQL ${d} on a review route; Andrew clicks Submit review in the GitHub UI" "review submission"
+        ;;
+      *) ;;
+    esac
+    _gql_cap_kind "${d}"
+    [[ " ${kinds[*]} " == *" ${GQL_KIND} "* ]] || kinds+=("${GQL_KIND}")
+  done
+  for name in "${names[@]}"; do
+    # A default value is text inside the query, posted when the field is missing.
+    if grep -qE -- "\\\$${name}[[:space:]]*:[^\$)]*=" <<<"${query}"; then
+      _deny "GraphQL mutation: \$${name} has a default value; drop it; ${_GQL_FORM}" "${surface}"
+    fi
+    n=0
+    at=-1
+    for ((i = 0; i < ${#fkey[@]}; i++)); do
+      [[ "${fkey[i]}" == "${name}" || "${fkey[i]}" == "${name}["* ]] || continue
+      n=$((n + 1))
+      at="${i}"
+    done
+    ((n == 1)) || _deny "GraphQL mutation: \$${name} is given ${n} times, not once; ${_GQL_FORM}" "${surface}"
+    [[ "${fkey[at]}" == "${name}" && "${fflag[at]}" == typed && "${fval[at]}" == @* ]] ||
+      _deny "GraphQL mutation: \$${name} is inline text (-f never reads a file); ${_GQL_FORM}" "${surface}"
+    path="${fval[at]#@}"
+    case "${path}" in
+      /dev/*) _deny "GraphQL mutation: \$${name} reads ${path}; ${_GQL_FORM}" "${surface}" ;;
+      /*) ;;
+      *) _deny "GraphQL mutation: path '${path}' is not absolute; ${_GQL_FORM}" "${surface}" ;;
+    esac
+    [[ -f "${path}" ]] || _deny "no such file: ${path}" "${surface}"
+    [[ -x "${GATE}" ]] || _deny "gate-review.sh missing at ${GATE}; cannot verify" "${surface}"
+    for cap_kind in "${kinds[@]}"; do
+      _check_one "${path}" "${surface}" --kind "${cap_kind}"
+    done
+  done
+  return 0
 }
 
 # The endpoint words of a gh api segment (repos/...), never a field value or file path.
@@ -1759,7 +1943,7 @@ _verify_api_input() {
   local seg="$1" surface="API --input body" path cap_kind exempt=0 p n=0 out bodies
   path="$(_extract_path "${seg}" '--input')"
   if [[ "${seg}" == *graphql* ]]; then
-    # GraphQL has no route (see _verify_api_segment); a query that can carry text never passes.
+    # A GraphQL body passes only in the inline form _verify_gql_body reads; through --input it never passes.
     if [[ -f "${path}" ]] &&
       grep -q 'markPullRequestReadyForReview' < <(jq -r '.query // "" | tostring' "${path}" 2>/dev/null); then
       _deny "${_GQL_READY_DENY}" "PR ready for review"
@@ -1769,7 +1953,7 @@ _verify_api_input() {
       jq -e '[paths | select(.[-1] == "body")] | length > 0' "${path}" >/dev/null 2>&1 ||
       grep -qE -- "[^[:alnum:]_]body[[:space:]]*:|submitPullRequestReview" \
         < <(jq -r '.query // "" | tostring' "${path}" 2>/dev/null | tr '\n' ' '); then
-      _deny "GraphQL --input that can carry text has no route; use gh pr/issue comment --body-file" "${surface}"
+      _deny "GraphQL --input that can carry text cannot be verified; ${_GQL_FORM}" "${surface}"
     fi
     return 0
   fi
