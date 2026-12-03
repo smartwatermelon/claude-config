@@ -179,6 +179,56 @@ run_hook_cwd() {
   [ "${status}" -eq 2 ]
 }
 
+# Agents write a quoted --jq and check identity first; 0 of 9 such calls passed before.
+@test "allows a pending review with a single-quoted --jq filter" {
+  printf '{"body":"x"}' >"${TMP_HOME}/r.json"
+  run run_hook "gh api -X POST repos/o/r/pulls/7/reviews --input ${TMP_HOME}/r.json --jq '{id,state,html_url}'"
+  [ "${status}" -eq 0 ]
+  run run_hook "gh api -X POST repos/o/r/pulls/7/reviews --input ${TMP_HOME}/r.json --jq='.id | tostring'"
+  [ "${status}" -eq 0 ]
+}
+
+@test "allows an identity check chained before a pending review" {
+  printf '{"body":"x"}' >"${TMP_HOME}/r.json"
+  run run_hook "gh api user --jq .login && gh api -X POST repos/o/r/pulls/7/reviews --input ${TMP_HOME}/r.json"
+  [ "${status}" -eq 0 ]
+  run run_hook "/opt/homebrew/bin/gh api user --jq '.login' && gh api -X POST repos/o/r/pulls/49/reviews --input ${TMP_HOME}/r.json --jq '{id,state,html_url}'"
+  [ "${status}" -eq 0 ]
+}
+
+@test "known-bad: a quote anywhere but a --jq value still blocks" {
+  printf '{"body":"x"}' >"${TMP_HOME}/r.json"
+  run run_hook "gh api -X POST repos/o/r/pulls/7/reviews --input '${TMP_HOME}/r.json'"
+  [ "${status}" -eq 2 ]
+  run run_hook "gh api -X POST 'repos/o/r/pulls/7/reviews' --input ${TMP_HOME}/r.json"
+  [ "${status}" -eq 2 ]
+  run run_hook "gh api -X POST repos/o/r/pulls/7/reviews --input ${TMP_HOME}/r.json --jq \"{id}\""
+  [ "${status}" -eq 2 ]
+  run run_hook "gh api -X POST repos/o/r/pulls/7/reviews --input ${TMP_HOME}/r.json --jq '.id"
+  [ "${status}" -eq 2 ]
+  run run_hook "gh api -X POST repos/o/r/pulls/7/reviews --input ${TMP_HOME}/r.json&& gh api user"
+  [ "${status}" -eq 2 ]
+}
+
+@test "known-bad: only gh api user may be chained before a pending review" {
+  printf '{"body":"x"}' >"${TMP_HOME}/r.json"
+  local pending="gh api -X POST repos/o/r/pulls/7/reviews --input ${TMP_HOME}/r.json"
+  run run_hook "gh api -X POST repos/o/r/pulls/7/reviews/9/events && ${pending}"
+  [ "${status}" -eq 2 ]
+  run run_hook "gh api user --jq .login || ${pending}"
+  [ "${status}" -eq 2 ]
+  run run_hook "gh api user | ${pending}"
+  [ "${status}" -eq 2 ]
+  run run_hook "${pending} && gh api -X POST repos/o/r/pulls/7/reviews/9/events"
+  [ "${status}" -eq 2 ]
+  run run_hook "${pending} && ${pending}"
+  [ "${status}" -eq 2 ]
+  run run_hook "gh api user -X POST && ${pending}"
+  [ "${status}" -eq 2 ]
+  run run_hook "gh api user"
+  [ "${status}" -eq 0 ]
+}
+
 # --- blocked: GraphQL --------------------------------------------------------
 
 @test "blocks addPullRequestReview" {
