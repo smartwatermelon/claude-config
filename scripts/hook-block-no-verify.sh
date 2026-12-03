@@ -59,8 +59,8 @@ skip_is_allowlisted() {
   done <<<"${matches}"
 }
 
-if printf '%s\n' "$cmd" | grep -qE "${_skip_re}" \
-  && printf '%s\n' "$cmd" | grep -qE "${_commit_re}" \
+if grep -qE "${_skip_re}" <<<"$cmd" \
+  && grep -qE "${_commit_re}" <<<"$cmd" \
   && ! skip_is_allowlisted; then
   echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) BLOCKED: SKIP= on commit" >>"${HOME}/.claude/blocked-commands.log" || true
   echo '🛑 BLOCKED: SKIP= bypasses pre-commit hooks, like --no-verify. Code review is mandatory.' >&2
@@ -70,7 +70,7 @@ if printf '%s\n' "$cmd" | grep -qE "${_skip_re}" \
   exit 2
 fi
 
-if printf '%s\n' "$cmd" | grep -qE '(^|[[:space:]])--no-verify([[:space:]]|$)'; then
+if grep -qE '(^|[[:space:]])--no-verify([[:space:]]|$)' <<<"$cmd"; then
   echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) BLOCKED: $cmd" >>"${HOME}/.claude/blocked-commands.log" || true
   echo '🛑 BLOCKED: --no-verify is forbidden. Code review is mandatory.' >&2
   echo '' >&2

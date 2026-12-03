@@ -316,7 +316,7 @@ fi
 # The deny message must name the interface to use instead.
 op_msg=$(make_input 'op item get X --format json' \
   | env -i PATH="${PATH}" HOME="${HOME}" bash "${HOOK}" 2>&1 >/dev/null)
-if printf '%s' "${op_msg}" | grep -qF 'op read op://'; then
+if grep -qF 'op read op://' < <(printf '%s' "${op_msg}"); then
   printf 'PASS: the op deny message points to op read op://\n'
   pass=$((pass + 1))
 else
@@ -331,7 +331,7 @@ echo "=== control: the detector must actually be running ==="
 control_out=$(make_input "echo \"${D}{GH_TOKEN:-LEAK}\"" \
   | env GH_TOKEN="${FAKE_TOKEN}" bash "${HOOK}" 2>&1 >/dev/null)
 control_rc=$?
-if [[ "${control_rc}" -eq 2 ]] && printf '%s' "${control_out}" | grep -q 'GH_TOKEN'; then
+if [[ "${control_rc}" -eq 2 ]] && grep -q 'GH_TOKEN' < <(printf '%s' "${control_out}"); then
   printf 'PASS: control -- known-bad input blocks and names the variable\n'
   pass=$((pass + 1))
 else
@@ -340,7 +340,7 @@ else
 fi
 
 # The block message must never contain the secret itself.
-if printf '%s' "${control_out}" | grep -qF "${FAKE_TOKEN}"; then
+if grep -qF "${FAKE_TOKEN}" < <(printf '%s' "${control_out}"); then
   printf 'FAIL: the block message leaked the secret value\n'
   fail=$((fail + 1))
 else

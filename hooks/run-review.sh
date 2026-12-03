@@ -650,11 +650,11 @@ parse_verdict() {
   esac
 
   _norm=$(printf '%s\n' "$1" | tr -d '*`_')
-  if printf '%s\n' "${_norm}" | grep -qiE 'VERDICT:[[:space:]]*PASS'; then
+  if grep -qiE 'VERDICT:[[:space:]]*PASS' <<<"${_norm}"; then
     echo "PASS"
-  elif printf '%s\n' "${_norm}" | grep -qiE 'VERDICT:[[:space:]]*FAIL'; then
+  elif grep -qiE 'VERDICT:[[:space:]]*FAIL' <<<"${_norm}"; then
     echo "FAIL"
-  elif printf '%s\n' "${_norm}" | grep -qiE 'VERDICT:[[:space:]]*REVISE'; then
+  elif grep -qiE 'VERDICT:[[:space:]]*REVISE' <<<"${_norm}"; then
     echo "REVISE"
   else
     echo ""
@@ -744,7 +744,7 @@ describe_unparseable_verdict() {
 # here if such a token is ever introduced; tests/test_has_blocking_severity.bats
 # pins the current behavior.
 has_blocking_severity() {
-  printf '%s\n' "$1" | tr -d '*`_' | grep -qiE 'SEVERITY:[[:space:]]*BLOCKING'
+  grep -qiE 'SEVERITY:[[:space:]]*BLOCKING' < <(printf '%s\n' "$1" | tr -d '*`_')
 }
 # --- Structured reviewer output (claude-config#443) ---
 #
@@ -1029,7 +1029,7 @@ attach_structured_blocking() {
 # prose that merely quotes the marker cannot forge a decision.
 read_structured_blocking() {
   local _line
-  _line=$(printf '%s\n' "$1" | grep -m1 -E "^${STRUCTURED_MARKER} (true|false)$" || true)
+  _line=$(grep -m1 -E "^${STRUCTURED_MARKER} (true|false)$" <<<"$1" || true)
   [[ -n "${_line}" ]] || return 0
   printf '%s\n' "${_line##* }"
 }
@@ -1165,12 +1165,12 @@ output_blocks() {
 # #172.
 is_transient_verdict() {
   # Only the exact synthetic forms: "(timeout)" and "(agent error: ...)".
-  printf '%s\n' "$1" | grep -qE '^VERDICT: (FAIL|Revise) \((timeout\)|agent error:)'
+  grep -qE '^VERDICT: (FAIL|Revise) \((timeout\)|agent error:)' <<<"$1"
 }
 
 # One-word reason for a transient verdict, for the review log.
 transient_reason() {
-  if printf '%s\n' "$1" | grep -qE '^VERDICT: (FAIL|Revise) \(timeout'; then
+  if grep -qE '^VERDICT: (FAIL|Revise) \(timeout' <<<"$1"; then
     printf 'timeout'
   else
     printf 'agent error'
@@ -1301,7 +1301,7 @@ extract_json_envelope() {
   # #461's shape has no VERDICT: line — it is an envelope plus noise. So prose
   # carrying its own parseable verdict is left strictly alone, which confines
   # this recovery to the case it was written for.
-  if printf '%s\n' "${_blob}" | tr -d '*`_' | grep -qiE '^[[:space:]]*VERDICT:[[:space:]]*(PASS|FAIL|REVISE)'; then
+  if grep -qiE '^[[:space:]]*VERDICT:[[:space:]]*(PASS|FAIL|REVISE)' < <(printf '%s\n' "${_blob}" | tr -d '*`_'); then
     printf '%s' "${_blob}"
     return 0
   fi
@@ -1382,7 +1382,7 @@ normalize_agent_response() {
     # (NON_BLOCKING_ISSUE / TITLE / END_ISSUE blocks, consumed by
     # lib-review-issues.sh) live only there, and rendering over them would
     # silently drop pre-existing-defect filing.
-    if [[ -n "${_result}" ]] && printf '%s\n' "${_result}" | grep -qiE '^[[:space:]]*[*`_]*VERDICT'; then
+    if [[ -n "${_result}" ]] && grep -qiE '^[[:space:]]*[*`_]*VERDICT' <<<"${_result}"; then
       _withfix=$(attach_fix_now "${_fixnow}" "${_result}")
       attach_structured_blocking "${_blocking}" "${_withfix}"
       return 0
@@ -1464,7 +1464,7 @@ normalize_agent_response() {
     # Keying on VERDICT alone was not enough: a `.result` carrying only NBI
     # blocks has no VERDICT line, so it fell through to the renderer and the
     # blocks were destroyed — the exact content the guard exists to protect.
-    if printf '%s\n' "${_result}" | grep -qiE '^[[:space:]]*[*`_]*(VERDICT|NON_BLOCKING_ISSUE)'; then
+    if grep -qiE '^[[:space:]]*[*`_]*(VERDICT|NON_BLOCKING_ISSUE)' <<<"${_result}"; then
       # Fail-closed still has to hold on this path. Returning `.result` bare
       # discards .structured_output entirely — verdict, findings and all — so a
       # reviewer whose prose says nothing blocking, but whose structured
@@ -1507,7 +1507,7 @@ normalize_agent_response() {
       # No VERDICT line at all (an NBI-only .result) still needs one, or the
       # gate reads the whole review as unparseable and hard-blocks — the very
       # failure #450 is about.
-      if ! printf '%s\n' "${_result}" | grep -qiE '^[[:space:]]*[*`_]*VERDICT'; then
+      if ! grep -qiE '^[[:space:]]*[*`_]*VERDICT' <<<"${_result}"; then
         _result="VERDICT: ${_sv}${_NL}${_result}"
       fi
       _fixnow=$(extract_fix_now "${_raw}")
@@ -1555,7 +1555,7 @@ normalize_agent_response() {
     # parse_verdict reads the first, and PASS-anywhere-wins cannot fire here
     # because the appended text has no VERDICT line of its own.
     if [[ -n "${_result//[[:space:]]/}" ]] \
-      && printf '%s\n' "${_result}" | grep -qiE '^[[:space:]]*[*`_]*(ISSUE|SEVERITY|LOCATION|DETAILS)'; then
+      && grep -qiE '^[[:space:]]*[*`_]*(ISSUE|SEVERITY|LOCATION|DETAILS)' <<<"${_result}"; then
       _rendered="${_rendered}${_NL}${_result}"
     fi
 
@@ -1784,10 +1784,10 @@ downgrade_version_unfamiliarity_findings() {
       return 0
     fi
     _block_text=$(printf '%s\n' "${_block[@]}")
-    _is_blocking=$(printf '%s\n' "${_block_text}" | grep -qiE 'SEVERITY:[[:space:]]*BLOCKING' && echo yes || echo no)
+    _is_blocking=$(grep -qiE 'SEVERITY:[[:space:]]*BLOCKING' <<<"${_block_text}" && echo yes || echo no)
     if [[ "${_is_blocking}" == "yes" ]] \
-      && printf '%s\n' "${_block_text}" | grep -qiE "${_unfamiliar_re}" \
-      && ! printf '%s\n' "${_block_text}" | grep -qiE "${_knownbad_re}"; then
+      && grep -qiE "${_unfamiliar_re}" <<<"${_block_text}" \
+      && ! grep -qiE "${_knownbad_re}" <<<"${_block_text}"; then
       # Best-effort local corroboration: if a tool name is present and
       # invokable, log its installed version alongside the downgrade for
       # a human to sanity-check later. Not required to downgrade — an
@@ -1804,7 +1804,7 @@ downgrade_version_unfamiliarity_findings() {
         [[ -n "${_tool_version}" ]] || _tool_version="unknown"
         log_warn "version-pin downgrade: local '${_tool_hint} --version' -> ${_tool_version}"
       fi
-      _issue_title=$(printf '%s\n' "${_block_text}" | grep -im1 '^ISSUE:' || true)
+      _issue_title=$(grep -im1 '^ISSUE:' <<<"${_block_text}" || true)
       [[ -n "${_issue_title}" ]] || _issue_title="(untitled issue)"
       log_warn "Downgrading BLOCKING -> WARNING (version-pin unfamiliarity, not a known-bad claim): ${_issue_title}"
       _downgraded="yes"
@@ -2040,18 +2040,18 @@ downgrade_unverifiable_findings() {
     # else (bolded, bulleted, indented) is left alone and still blocks.
     _sev_count=$(printf '%s\n' "${_block_text}" | tr -d '*`_' | grep -ciE 'SEVERITY:' || true)
     if [[ "${_sev_count}" == "1" ]] \
-      && printf '%s\n' "${_block_text}" | grep -qiE '^SEVERITY:[[:space:]]*BLOCKING' \
-      && ! printf '%s\n' "${_block_text}" | grep -qiE "${_security_re}"; then
+      && grep -qiE '^SEVERITY:[[:space:]]*BLOCKING' <<<"${_block_text}" \
+      && ! grep -qiE "${_security_re}" <<<"${_block_text}"; then
       # Dots inside a token (`%{...}`, a file name) are not sentence ends.
       _prose=$(printf '%s\n' "${_block_text}" | sed -E 's/\.([^[:space:]])/_\1/g')
       # Kind 1: external-behavior claim.
-      if printf '%s\n' "${_prose}" | grep -qiE "${_external_re}"; then
+      if grep -qiE "${_external_re}" <<<"${_prose}"; then
         _reason="claim about external tool/service behavior the reviewer cannot check (#455/#555)"
       fi
       # Kind 2: LOCATION names no file in the diff.
       if [[ -z "${_reason}" && -n "${_changed//[[:space:]]/}" ]] \
-        && ! printf '%s\n' "${_block_text}" | grep -qiE "${_omission_re}"; then
-        _loc=$(printf '%s\n' "${_block_text}" | grep -im1 '^LOCATION:' | sed -E 's/^LOCATION:[[:space:]]*//I' || true)
+        && ! grep -qiE "${_omission_re}" <<<"${_block_text}"; then
+        _loc=$(grep -im1 '^LOCATION:' <<<"${_block_text}" | sed -E 's/^LOCATION:[[:space:]]*//I' || true)
         _loc="${_loc//\\//}"
         _related=0
         _uncertain=0
@@ -2635,7 +2635,7 @@ show_large_diff_summary() {
 # True when the adversarial-reviewer agent is installed. Shared by the
 # chunked path and the whole-diff path so the two cannot disagree about it.
 _adversarial_reviewer_installed() {
-  find -L "${HOME}/.claude/plugins/marketplaces" -name "adversarial-reviewer.md" -type f 2>/dev/null | grep -q .
+  grep -q . < <(find -L "${HOME}/.claude/plugins/marketplaces" -name "adversarial-reviewer.md" -type f 2>/dev/null)
 }
 
 perform_chunked_review() {
@@ -2884,7 +2884,7 @@ ${file_diff}
     # "(agent error: N)"; real content failures produce a bare "VERDICT: FAIL"
     # followed by SEVERITY/ISSUE/LOCATION lines with no parens on the verdict.
     # Match any "VERDICT: FAIL (" (parenthesis-suffixed) to catch both.
-    if echo "${_rout}" | grep -q "VERDICT: FAIL ("; then
+    if grep -q "VERDICT: FAIL (" <<<"${_rout}"; then
       log_warn "Agent timeout/error for ${_rfile} - file not reviewed"
       ((skipped_files += 1))
       ((transient_skips += 1))
@@ -4113,7 +4113,7 @@ no factual claim about external state (style, structure, maintainability)."
     log_success "Codebase review passed"
 
     # Extract and file non-blocking issues (best-effort, never blocks)
-    if echo "${CODEBASE_DISPLAY}" | grep -q "NON_BLOCKING_ISSUE:"; then
+    if grep -q "NON_BLOCKING_ISSUE:" <<<"${CODEBASE_DISPLAY}"; then
       log_info "Filing non-blocking issues found during codebase review..."
       create_nonblocking_issues "${CODEBASE_DISPLAY}" || true
     fi

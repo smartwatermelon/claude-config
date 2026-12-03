@@ -163,7 +163,7 @@ is_data_file() {
 # Check if file has active inline comments
 has_inline_comments() {
   local file="$1"
-  echo "${COMMENTED_FILES}" | grep -qF "${file}"
+  grep -qF "${file}" <<<"${COMMENTED_FILES}"
 }
 
 # Extract diff section for a specific file
@@ -1562,7 +1562,7 @@ if [[ -z "${VERDICT_LINE}" ]]; then
   exit 1
 fi
 
-if echo "${VERDICT_LINE}" | grep -qE "SAFE_TO_MERGE"; then
+if grep -qE "SAFE_TO_MERGE" <<<"${VERDICT_LINE}"; then
   # Authorization was already verified at the top of this script (early check).
   log_success "PR review analysis passed - safe to merge"
   # Agent records go here, not merge-locks (#779): the sandbox keeps that dir for Andrew's grants.
@@ -1627,7 +1627,7 @@ if echo "${VERDICT_LINE}" | grep -qE "SAFE_TO_MERGE"; then
       log_warn "Could not append to exempt-merge log ${_exempt_log}"
   fi
   exit 0
-elif echo "${VERDICT_LINE}" | grep -qE "BLOCK_MERGE"; then
+elif grep -qE "BLOCK_MERGE" <<<"${VERDICT_LINE}"; then
   log_error "PR has unresolved review issues - merge blocked"
   echo "   Fix the issues above. Already fixed? Say what changed in a PR comment, then merge again." >&2
   exit 1

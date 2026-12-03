@@ -14,7 +14,7 @@ FAIL=0
 
 assert_contains() {
   local label="$1" needle="$2" haystack="$3"
-  if echo "${haystack}" | grep -qF "${needle}"; then
+  if grep -qF "${needle}" <<<"${haystack}"; then
     echo "  PASS: ${label}"
     ((PASS += 1))
   else
@@ -27,7 +27,7 @@ assert_contains() {
 
 assert_not_contains() {
   local label="$1" needle="$2" haystack="$3"
-  if ! echo "${haystack}" | grep -qF "${needle}"; then
+  if ! grep -qF "${needle}" <<<"${haystack}"; then
     echo "  PASS: ${label}"
     ((PASS += 1))
   else
@@ -63,9 +63,9 @@ gh() {
   fi
   # Preflight pulls/<N>: REST body run through the real --jq.
   # 50 merged, 51 closed, 52 open at def456, others open at abc123.
-  if echo "${args}" | grep -qE 'pulls/[0-9]+( |$)' \
-    && ! echo "${args}" | grep -q "/comments" \
-    && ! echo "${args}" | grep -q "statusCheckRollup"; then
+  if grep -qE 'pulls/[0-9]+( |$)' <<<"${args}" \
+    && ! grep -q "/comments" <<<"${args}" \
+    && ! grep -q "statusCheckRollup" <<<"${args}"; then
     local _preflight_pr_num _body _pf_filter="" _pf_capture=0 _a
     _preflight_pr_num=$(echo "${args}" | grep -oE 'pulls/[0-9]+' | tail -1 | grep -oE '[0-9]+')
     case "${_preflight_pr_num}" in
@@ -88,16 +88,16 @@ gh() {
     fi
     return 0
   fi
-  if echo "${args}" | grep -q "statusCheckRollup"; then
+  if grep -q "statusCheckRollup" <<<"${args}"; then
     # For PR 99 (owner/repo override test), require owner=testowner so wrong owner hits UNEXPECTED
-    if echo "${args}" | grep -qF "number=99" && ! echo "${args}" | grep -qF "owner=testowner"; then
+    if grep -qF "number=99" <<<"${args}" && ! grep -qF "owner=testowner" <<<"${args}"; then
       echo "UNEXPECTED gh call (wrong owner for PR 99 GQL): ${args}" >&2
       return 1
     fi
     echo '{"data":{"repository":{"pullRequest":{"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE"}}}]}}}}}'
     return 0
   fi
-  if echo "${args}" | grep -q "pulls/42/comments"; then
+  if grep -q "pulls/42/comments" <<<"${args}"; then
     cat <<'EOF'
 [
   {"id":1,"user":{"login":"sentry[bot]"},"original_commit_id":"abc123","body":"Potential null dereference at line 47","path":"src/auth/token.ts","line":47},
@@ -108,7 +108,7 @@ gh() {
 EOF
     return 0
   fi
-  if echo "${args}" | grep -qF "testowner/testrepo/pulls/99/comments"; then
+  if grep -qF "testowner/testrepo/pulls/99/comments" <<<"${args}"; then
     echo '[]'
     return 0
   fi
@@ -123,17 +123,17 @@ EOF
   # raw GraphQL response and then pipes it through the actual `--jq` value
   # extracted from the call's args. That way the test verifies the real
   # production projection: minimized comments dropped, Bot authors reshaped.
-  if echo "${args}" | grep -q "comments(last:" && echo "${args}" | grep -q "pullRequest(number:"; then
+  if grep -q "comments(last:" <<<"${args}" && grep -q "pullRequest(number:" <<<"${args}"; then
     local raw=""
-    if echo "${args}" | grep -qF "number=42"; then
+    if grep -qF "number=42" <<<"${args}"; then
       raw='{"data":{"repository":{"pullRequest":{"comments":{"nodes":[
         {"body":"Critical: SQL injection vulnerability detected","createdAt":"2024-01-15T12:00:00Z","isMinimized":false,"author":{"__typename":"Bot","login":"sentry"}},
         {"body":"Stale finding from prior iteration","createdAt":"2024-01-14T08:00:00Z","isMinimized":false,"author":{"__typename":"Bot","login":"sentry"}},
         {"body":"<!-- claude-blocking-review --> VERDICT: PASS minimized","createdAt":"2024-01-15T13:00:00Z","isMinimized":true,"author":{"__typename":"Bot","login":"claude"}}
       ]}}}}}'
-    elif echo "${args}" | grep -qF "number=99" && echo "${args}" | grep -qF "owner=testowner"; then
+    elif grep -qF "number=99" <<<"${args}" && grep -qF "owner=testowner" <<<"${args}"; then
       raw='{"data":{"repository":{"pullRequest":{"comments":{"nodes":[]}}}}}'
-    elif echo "${args}" | grep -qF "number=43"; then
+    elif grep -qF "number=43" <<<"${args}"; then
       # PR 43: comment between PST-string and UTC commit time (timezone trap).
       raw='{"data":{"repository":{"pullRequest":{"comments":{"nodes":[
         {"body":"Stale PST-timezone trap comment","createdAt":"2026-03-13T01:00:00Z","isMinimized":false,"author":{"__typename":"Bot","login":"sentry"}}
@@ -161,7 +161,7 @@ EOF
     fi
     return 0
   fi
-  if echo "${args}" | grep -q "pulls/43/comments"; then
+  if grep -q "pulls/43/comments" <<<"${args}"; then
     echo '[]'
     return 0
   fi

@@ -93,7 +93,7 @@ FAIL=0
 # --- Test helpers ---
 assert_contains() {
   local desc="$1" needle="$2" haystack="$3"
-  if echo "${haystack}" | grep -qF -- "${needle}"; then
+  if grep -qF -- "${needle}" <<<"${haystack}"; then
     echo "  PASS: ${desc}"
     ((PASS += 1))
   else
@@ -107,7 +107,7 @@ assert_contains() {
 
 assert_not_contains() {
   local desc="$1" needle="$2" haystack="$3"
-  if echo "${haystack}" | grep -qF -- "${needle}"; then
+  if grep -qF -- "${needle}" <<<"${haystack}"; then
     echo "  FAIL: ${desc}"
     echo "        expected NOT to find: ${needle}"
     echo "        in log (first 10 lines):"

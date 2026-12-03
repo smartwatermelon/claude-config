@@ -66,9 +66,9 @@ CP="${CP}${ASSIGN}"
 # block the primary verb is `git`, not `gh`, so line 1 never legitimately
 # starts with `gh` anyway — but excluding it keeps the check symmetric
 # with the gh-pr|issue-create exemption below.
-if printf '%s\n' "${cmd}" | grep -qE '^[[:space:]]*git[[:space:]]+(-[^[:space:]]+[[:space:]]+([^-][^|;&[:space:]]*[[:space:]]+)?)*(commit|log|show|diff)([[:space:]]|$)' \
-  && ! printf '%s\n' "${cmd}" | grep -qE "[;&|(\`][[:space:]]*${ASSIGN}${GH_ANY}[[:space:]]+" \
-  && ! printf '%s\n' "${cmd}" | tail -n +2 | grep -qE "^${ASSIGN}${GH_ANY}[[:space:]]+"; then
+if grep -qE '^[[:space:]]*git[[:space:]]+(-[^[:space:]]+[[:space:]]+([^-][^|;&[:space:]]*[[:space:]]+)?)*(commit|log|show|diff)([[:space:]]|$)' <<<"${cmd}" \
+  && ! grep -qE "[;&|(\`][[:space:]]*${ASSIGN}${GH_ANY}[[:space:]]+" <<<"${cmd}" \
+  && ! grep -qE "^${ASSIGN}${GH_ANY}[[:space:]]+" < <(printf '%s\n' "${cmd}" | tail -n +2); then
   exit 0
 fi
 
@@ -89,9 +89,9 @@ fi
 # invocation itself, which legitimately starts with `gh`) is excluded from
 # the unindented-line check via `tail -n +2`, so only genuine follow-on
 # lines starting with `gh` at column 0 trip the negation.
-if printf '%s\n' "${cmd}" | grep -qE '^[[:space:]]*gh[[:space:]]+(-[^[:space:]]+[[:space:]]+([^-][^|;&[:space:]]*[[:space:]]+)?)*(pr|issue)[[:space:]]+(create|edit|comment)([[:space:]]|$)' \
-  && ! printf '%s\n' "${cmd}" | grep -qE "[;&|(\`][[:space:]]*${ASSIGN}${GH_ANY}[[:space:]]+" \
-  && ! printf '%s\n' "${cmd}" | tail -n +2 | grep -qE "^${ASSIGN}${GH_ANY}[[:space:]]+"; then
+if grep -qE '^[[:space:]]*gh[[:space:]]+(-[^[:space:]]+[[:space:]]+([^-][^|;&[:space:]]*[[:space:]]+)?)*(pr|issue)[[:space:]]+(create|edit|comment)([[:space:]]|$)' <<<"${cmd}" \
+  && ! grep -qE "[;&|(\`][[:space:]]*${ASSIGN}${GH_ANY}[[:space:]]+" <<<"${cmd}" \
+  && ! grep -qE "^${ASSIGN}${GH_ANY}[[:space:]]+" < <(printf '%s\n' "${cmd}" | tail -n +2); then
   exit 0
 fi
 
@@ -122,7 +122,7 @@ fi
 #   gh api /repos/owner/repo/pulls/123/merge
 #   gh api "repos/owner/repo/pulls/123/merge"
 #   echo x && gh api repos/o/r/pulls/1/merge --method PUT
-if printf '%s\n' "${cmd}" | grep -qE "${CP}${GH_ANY}[[:space:]]+${GF}"'api[[:space:]].*pulls/[0-9]+/merge([[:space:]]|$|[^[:alnum:]_])'; then
+if grep -qE "${CP}${GH_ANY}[[:space:]]+${GF}"'api[[:space:]].*pulls/[0-9]+/merge([[:space:]]|$|[^[:alnum:]_])' <<<"${cmd}"; then
   printf '%s BLOCKED API MERGE: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ || true)" "${cmd}" >>"${HOME}/.claude/blocked-commands.log" || true
   printf '🛑 BLOCKED: Direct REST API PR merge bypasses code quality gates.\n' >&2
   printf '\n' >&2
@@ -138,7 +138,7 @@ fi
 # Block: gh api graphql with mergePullRequest mutation
 # GraphQL offers the same merge capability as the REST endpoint above.
 # Covers inline mutations passed via -f query=... or --field query=...
-if printf '%s\n' "${cmd}" | grep -qE "${CP}${GH_ANY}[[:space:]]+${GF}"'api[[:space:]].*graphql.*mergePullRequest'; then
+if grep -qE "${CP}${GH_ANY}[[:space:]]+${GF}"'api[[:space:]].*graphql.*mergePullRequest' <<<"${cmd}"; then
   printf '%s BLOCKED GRAPHQL MERGE: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ || true)" "${cmd}" >>"${HOME}/.claude/blocked-commands.log" || true
   printf '🛑 BLOCKED: GraphQL mergePullRequest mutation bypasses code quality gates.\n' >&2
   printf '\n' >&2
@@ -155,7 +155,7 @@ fi
 # linting, block this pattern unconditionally. Legitimate data queries
 # rarely need --input; they can be expressed inline via -f query=.
 # Previously documented as a known gap (Protocol 6 in CLAUDE.md) — now closed.
-if printf '%s\n' "${cmd}" | grep -qE "${CP}${GH_ANY}[[:space:]]+${GF}"'api[[:space:]].*graphql.*(--input([[:space:]=]|$)|(-F|--field)[[:space:]=]*input)'; then
+if grep -qE "${CP}${GH_ANY}[[:space:]]+${GF}"'api[[:space:]].*graphql.*(--input([[:space:]=]|$)|(-F|--field)[[:space:]=]*input)' <<<"${cmd}"; then
   printf '%s BLOCKED GRAPHQL --input: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ || true)" "${cmd}" >>"${HOME}/.claude/blocked-commands.log" || true
   printf '🛑 BLOCKED: gh api graphql --input reads the mutation from a file,\n' >&2
   printf '   hiding its contents from the command-line merge-bypass scanners.\n' >&2
@@ -170,7 +170,7 @@ fi
 # gh'"'"'s @<filename> convention for -f / --field reads the value from a file,
 # which lets a mutation body live on disk and still get executed. Covers the
 # gap left by the --input check above. Issue #133.
-if printf '%s\n' "${cmd}" | grep -qE "${CP}${GH_ANY}[[:space:]]+${GF}"'api[[:space:]].*graphql.*(-[fF]|--field)[[:space:]=]*(query|mutation)[[:space:]]*=[[:space:]]*@'; then
+if grep -qE "${CP}${GH_ANY}[[:space:]]+${GF}"'api[[:space:]].*graphql.*(-[fF]|--field)[[:space:]=]*(query|mutation)[[:space:]]*=[[:space:]]*@' <<<"${cmd}"; then
   printf '%s BLOCKED GRAPHQL @file: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ || true)" "${cmd}" >>"${HOME}/.claude/blocked-commands.log" || true
   printf '🛑 BLOCKED: gh api graphql with -f/-F query=@<file> (or mutation=@<file>)\n' >&2
   printf '   reads the payload body from a file via gh'"'"'s @<filename> convention,\n' >&2
@@ -192,7 +192,7 @@ fi
 # messages or quoted strings does not produce false positives.
 # Operators are matched explicitly (&&, ||) or as single characters (;, |, &)
 # to avoid the brittleness of relying on accidental single-character matching.
-if printf '%s\n' "${cmd}" | grep -qE '(^|&&[[:space:]]*|\|\|[[:space:]]*|;[[:space:]]*|[|&][[:space:]]*)gh[[:space:]]+-[^[:space:]].*[[:space:]]pr[[:space:]]+merge([[:space:]]|$)'; then
+if grep -qE '(^|&&[[:space:]]*|\|\|[[:space:]]*|;[[:space:]]*|[|&][[:space:]]*)gh[[:space:]]+-[^[:space:]].*[[:space:]]pr[[:space:]]+merge([[:space:]]|$)' <<<"${cmd}"; then
   printf '%s BLOCKED GLOBAL FLAG MERGE BYPASS: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ || true)" "${cmd}" >>"${HOME}/.claude/blocked-commands.log" || true
   printf '🛑 BLOCKED: gh pr merge with global flags (e.g. -R repo) bypasses shell wrapper routing.\n' >&2
   printf '\n' >&2
@@ -208,7 +208,7 @@ fi
 # Block: indirect gh pr merge (smartwatermelon/dotfiles#339)
 # `/opt/homebrew/bin/gh pr merge N` never reaches the wrapper, so pre-merge-review.sh and the merge-lock
 # check do not run. Bare `gh pr merge` is left to the wrapper, as before.
-if printf '%s\n' "${cmd}" | grep -qE "${CP}${GH_INDIRECT}[[:space:]]+${GF}pr[[:space:]]+merge([[:space:]]|\$)"; then
+if grep -qE "${CP}${GH_INDIRECT}[[:space:]]+${GF}pr[[:space:]]+merge([[:space:]]|\$)" <<<"${cmd}"; then
   printf '%s BLOCKED INDIRECT GH MERGE: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ || true)" "${cmd}" >>"${HOME}/.claude/blocked-commands.log" || true
   printf '🛑 BLOCKED: gh pr merge through a path or prefix command skips the gh wrapper.\n' >&2
   printf '\n' >&2
@@ -267,16 +267,16 @@ seg_re="^[[:space:]]*${ASSIGN}${GH_INDIRECT}[[:space:]]+${GF}"
 # itself. Quoted text is removed before the flag check, so "--draft" inside --body does not count.
 # `gh pr new` is an alias of `gh pr create`, so both are matched.
 create_re="${CP}${GH_INDIRECT}[[:space:]]+${GF}pr[[:space:]]+(create|new)([[:space:]]|\$)"
-if printf '%s\n' "${joined}" | grep -qE "${create_re}"; then
+if grep -qE "${create_re}" <<<"${joined}"; then
   # Each indirect create must have --draft. If no segment still holds one, the match was inside quoted
   # text that may be a $(...) or backtick: block that too.
   draft_ok=1
   seen=0
   while IFS= read -r seg; do
-    printf '%s\n' "${seg}" | grep -qE "${seg_re}pr[[:space:]]+(create|new)([[:space:]]|\$)" || continue
+    grep -qE "${seg_re}pr[[:space:]]+(create|new)([[:space:]]|\$)" <<<"${seg}" || continue
     seen=1
     seg=$(printf '%s\n' "${seg}" | sed -E 's/^.*pr[[:space:]]+(create|new)//')
-    if ! printf '%s\n' "${seg}" | grep -qE '(^|[[:space:]])(--draft|--draft=true|-d)([[:space:]]|$)'; then
+    if ! grep -qE '(^|[[:space:]])(--draft|--draft=true|-d)([[:space:]]|$)' <<<"${seg}"; then
       draft_ok=0
     fi
   done <<<"${split}"
@@ -302,13 +302,13 @@ has_subst=0
 # The wrapper refuses `pr ready` for an off-org repo. The real binary does not, so an indirect call could
 # take an off-org draft out of draft. `--undo` returns a PR to draft, which is safe.
 ready_re="${CP}${GH_INDIRECT}[[:space:]]+${GF}pr[[:space:]]+ready([[:space:]]|\$)"
-if printf '%s\n' "${joined}" | grep -qE "${ready_re}"; then
+if grep -qE "${ready_re}" <<<"${joined}"; then
   ready_ok=1
   seen=0
   while IFS= read -r seg; do
-    printf '%s\n' "${seg}" | grep -qE "${seg_re}pr[[:space:]]+ready([[:space:]]|\$)" || continue
+    grep -qE "${seg_re}pr[[:space:]]+ready([[:space:]]|\$)" <<<"${seg}" || continue
     seen=1
-    printf '%s\n' "${seg}" | grep -qE '(^|[[:space:]])--undo([[:space:]]|$)' || ready_ok=0
+    grep -qE '(^|[[:space:]])--undo([[:space:]]|$)' <<<"${seg}" || ready_ok=0
   done <<<"${split}"
   [[ "${seen}" == "1" || "${has_subst}" == "0" ]] || ready_ok=0
   if [[ "${ready_ok}" == "0" ]]; then
@@ -326,7 +326,7 @@ fi
 # or implicit (-f/-F/--field/--raw-field/--input with no explicit method). Only the exact endpoint counts: GET on it
 # and pulls/<n>/... subpaths are untouched. A field must set draft=true; --input hides the body, so it is blocked.
 api_re="${CP}${GH_INDIRECT}[[:space:]]+${GF}api[[:space:]]"
-if printf '%s\n' "${joined}" | grep -qE "${api_re}"; then
+if grep -qE "${api_re}" <<<"${joined}"; then
   api_ok=1
   seen=0
   pulls_ep='(^|[[:space:]])/?repos/[^/[:space:]]+/[^/[:space:]]+/pulls(\?[^[:space:]]*)?/?([[:space:]]|$)'
@@ -334,7 +334,7 @@ if printf '%s\n' "${joined}" | grep -qE "${api_re}"; then
   field_re='(^|[[:space:]])(-[fF]|--field|--raw-field|--input)'
   draft_re='(^|[[:space:]])(-[fF]|--field|--raw-field)[[:space:]=]*draft=true([[:space:]]|$)'
   while IFS= read -r seg; do
-    printf '%s\n' "${seg}" | grep -qE "${seg_re}api[[:space:]]" || continue
+    grep -qE "${seg_re}api[[:space:]]" <<<"${seg}" || continue
     seen=1
     seg=$(printf '%s\n' "${seg}" | sed -E 's/^.*[[:space:]]api[[:space:]]/ /')
     [[ "${seg}" =~ ${pulls_ep} ]] || continue

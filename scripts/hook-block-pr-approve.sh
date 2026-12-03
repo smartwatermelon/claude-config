@@ -64,37 +64,37 @@ is_pending_review_create() {
 }
 
 # 1. gh pr review with --approve, -a, or a short-flag cluster holding a.
-if printf '%s\n' "${cmd}" | grep -qE '(^|[^[:alnum:]_-])pr[[:space:]]+review([[:space:]]|$)'; then
-  if printf '%s\n' "${cmd}" | grep -qE '(^|[[:space:]])(--approve(=|[[:space:]]|$)|-[[:alpha:]]*a[[:alpha:]]*([[:space:]]|=|$))'; then
+if grep -qE '(^|[^[:alnum:]_-])pr[[:space:]]+review([[:space:]]|$)' <<<"${cmd}"; then
+  if grep -qE '(^|[[:space:]])(--approve(=|[[:space:]]|$)|-[[:alpha:]]*a[[:alpha:]]*([[:space:]]|=|$))' <<<"${cmd}"; then
     block "gh pr review --approve"
   fi
 fi
 
 # 2. A REST reviews endpoint, from any program: APPROVE, or any write whose event this hook cannot see.
 # A pending review (no event, read from a file this hook checks) is allowed.
-if printf '%s\n' "${cmd}" | grep -qE 'pulls/[^/[:space:]]+/reviews'; then
+if grep -qE 'pulls/[^/[:space:]]+/reviews' <<<"${cmd}"; then
   # APPROVED is a review state that a read filters on; the API accepts no such event.
-  if printf '%s\n' "${cmd}" | grep -qiE 'approve([^d]|$)'; then
+  if grep -qiE 'approve([^d]|$)' <<<"${cmd}"; then
     block "a review event of APPROVE"
   fi
   # A read may name GET; drop that before looking for a write.
   rest=$(printf '%s\n' "${cmd}" | sed -E 's/(^|[[:space:]])(-X|--method|--request)([[:space:]]+|=)GET([[:space:]]|$)/\1\4/g; s/(^|[[:space:]])-XGET([[:space:]]|$)/\1\2/g')
   # Strip gh's --json field list, a read; curl's --json body stays a write. Twice for adjacent flags.
   json_fields='s/(^|[[:space:]])--json([[:space:]]+|=)[[:alpha:]][[:alnum:]_,]*([[:space:]]|$)/\1\3/g'
-  if ! printf '%s\n' "${cmd}" | grep -qE '(^|[^[:alnum:]_-])curl([[:space:]]|$)'; then
+  if ! grep -qE '(^|[^[:alnum:]_-])curl([[:space:]]|$)' <<<"${cmd}"; then
     rest=$(printf '%s\n' "${rest}" | sed -E "${json_fields}" | sed -E "${json_fields}")
   fi
-  if printf '%s\n' "${rest}" | grep -qE '(^|[[:space:]])(-[fFdX]|--(field|raw-field|input|method|data|data-raw|data-binary|json|request)([[:space:]]|=|$))|(^|[[:space:]])-[fFdX][^[:space:]]'; then
+  if grep -qE '(^|[[:space:]])(-[fFdX]|--(field|raw-field|input|method|data|data-raw|data-binary|json|request)([[:space:]]|=|$))|(^|[[:space:]])-[fFdX][^[:space:]]' <<<"${rest}"; then
     is_pending_review_create || block "a write to a pull request reviews endpoint"
   fi
 fi
 
 # 3. GraphQL review mutations, and a GraphQL query read from a file this hook cannot see.
-if printf '%s\n' "${cmd}" | grep -qiE 'addPullRequestReview([^[:alnum:]]|$)|submitPullRequestReview'; then
+if grep -qiE 'addPullRequestReview([^[:alnum:]]|$)|submitPullRequestReview' <<<"${cmd}"; then
   block "a GraphQL review mutation"
 fi
-if printf '%s\n' "${cmd}" | grep -qE '(^|[^[:alnum:]_-])api[[:space:]]+graphql([[:space:]]|$)'; then
-  if printf '%s\n' "${cmd}" | grep -qE '(^|[[:space:]])--input([[:space:]]|=|$)|query=@'; then
+if grep -qE '(^|[^[:alnum:]_-])api[[:space:]]+graphql([[:space:]]|$)' <<<"${cmd}"; then
+  if grep -qE '(^|[[:space:]])--input([[:space:]]|=|$)|query=@' <<<"${cmd}"; then
     block "a GraphQL query read from a file"
   fi
 fi

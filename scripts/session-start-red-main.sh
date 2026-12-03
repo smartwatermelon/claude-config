@@ -48,7 +48,7 @@ else
   if [[ -z "${digest}" ]]; then
     notice="Red default branch status unknown: no open Dependabot digest issue in ${issue_repo}."
   else
-    line="$(jq -r '.body' <<<"${digest}" | grep -m1 -oE '<!-- dependabot-digest:main-red:[^>]*-->' || true)"
+    line="$(grep -m1 -oE '<!-- dependabot-digest:main-red:[^>]*-->' < <(jq -r '.body' <<<"${digest}") || true)"
     if [[ -z "${line}" ]]; then
       notice="Red default branch status unknown: the digest has no main-red line yet (it gains one on its next run)."
     else
