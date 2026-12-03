@@ -242,13 +242,13 @@ _deny_unknown_repo() {
   exit 2
 }
 
-if printf '%s\n' "${_scan}" | grep -qE "${xargs_re}"; then
+if grep -qE "${xargs_re}" <<<"${_scan}"; then
   _deny_unknown_repo 'xargs'
 fi
 
 # Backstop (#637): env -C <$... or `...`> then git commit denies unparsed; a nested $( ) defeats the env arm.
 _env_subst_re="(^|[^[:alnum:]_.-])env[[:space:]]([^|;&]*[[:space:]])?(-C|--chdir)(=|[[:space:]]+)?[\"${sq}]?[\$${bt}].*git[[:space:]](.*[[:space:]])?commit([[:space:]]|$)"
-if printf '%s\n' "${_scan}" | grep -qE "${_env_subst_re}"; then
+if grep -qE "${_env_subst_re}" <<<"${_scan}"; then
   _deny_unknown_repo 'env -C with a substituted directory'
 fi
 
@@ -265,7 +265,7 @@ _dirs_in() {
   done
 }
 
-if printf '%s\n' "${_scan}" | grep -qE "${commit_re}"; then
+if grep -qE "${commit_re}" <<<"${_scan}"; then
   # env -C dirs, then git -C dirs, in order: git composes several -C values, so this reproduces where it runs (#637).
   match=$(printf '%s\n' "${_scan}" | grep -oE "${commit_re}" | head -1)
   git_part="${match}"

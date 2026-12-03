@@ -427,7 +427,7 @@ _split_rules() {
     rc=1
     if [[ -s "${f}/risk.ere" ]]; then
       rc=0
-      printf '%s\n' "${rule}" | grep -Eiq -f "${f}/risk.ere" || rc=$?
+      grep -Eiq -f "${f}/risk.ere" <<<"${rule}" || rc=$?
     fi
     case "${rc}" in
       0) ;;

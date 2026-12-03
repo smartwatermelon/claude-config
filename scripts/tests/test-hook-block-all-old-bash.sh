@@ -49,7 +49,7 @@ check() {
     printf 'FAIL: %s (want exit %s, got %s)\n' "${desc}" "${want}" "${got}"
     printf '      %s\n' "${err}" | head -3
     fail=$((fail + 1))
-  elif printf '%s' "${err}" | grep -qE 'command not found|bad substitution|invalid option'; then
+  elif grep -qE 'command not found|bad substitution|invalid option' < <(printf '%s' "${err}"); then
     printf 'FAIL: %s (bash error on stderr)\n' "${desc}"
     printf '      %s\n' "${err}" | head -3
     fail=$((fail + 1))

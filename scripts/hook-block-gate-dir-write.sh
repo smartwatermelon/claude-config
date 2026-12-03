@@ -109,19 +109,19 @@ _approve_hash="(^|[[:space:]\"'=])approve-hash([[:space:]\"';&|)]|\$)"
 _inline_hook="${_cmdpos}((bash|sh|zsh|source|\.)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*([^[:space:]|;&]*/)?)?hook-(gate-inline-approve|review-override)"
 
 blocked=""
-if printf '%s\n' "${cmd}" | grep -qE "${_approve_hash}"; then
+if grep -qE "${_approve_hash}" <<<"${cmd}"; then
   blocked="self-approval (approve-hash)"
-elif printf '%s\n' "${cmd}" | grep -qE "${_inline_hook}"; then
+elif grep -qE "${_inline_hook}" <<<"${cmd}"; then
   blocked="self-approval (chat approval hook)"
-elif printf '%s\n' "${cmd}" | grep -qE "${_redirect}"; then
+elif grep -qE "${_redirect}" <<<"${cmd}"; then
   blocked="shell redirect"
-elif printf '%s\n' "${cmd}" | grep -qE "${_inplace}"; then
+elif grep -qE "${_inplace}" <<<"${cmd}"; then
   blocked="in-place edit"
-elif printf '%s\n' "${cmd}" | grep -qE "${_verb_any}"; then
+elif grep -qE "${_verb_any}" <<<"${cmd}"; then
   blocked="file write"
-elif printf '%s\n' "${cmd}" | grep -qE "${_route_mv}"; then
+elif grep -qE "${_route_mv}" <<<"${cmd}"; then
   blocked="move of the route-command file"
-elif printf '%s\n' "${cmd}" | grep -qE "${_verb_last}"; then
+elif grep -qE "${_verb_last}" <<<"${cmd}"; then
   blocked="copy or move into the directory"
 fi
 

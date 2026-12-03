@@ -37,7 +37,7 @@ CC_ROLLUP=$(<"${FIXTURES}/rollup-claude-config-484.json")
 # assert_contains <description> <haystack> <needle>
 assert_contains() {
   local desc="$1" hay="$2" needle="$3"
-  if printf '%s' "${hay}" | grep -qF -- "${needle}"; then
+  if grep -qF -- "${needle}" < <(printf '%s' "${hay}"); then
     printf 'PASS: %s\n' "${desc}"
     pass=$((pass + 1))
   else
@@ -49,7 +49,7 @@ assert_contains() {
 
 assert_not_contains() {
   local desc="$1" hay="$2" needle="$3"
-  if printf '%s' "${hay}" | grep -qF -- "${needle}"; then
+  if grep -qF -- "${needle}" < <(printf '%s' "${hay}"); then
     printf 'FAIL: %s\n      expected NOT to find: %s\n      in: %s\n' \
       "${desc}" "${needle}" "${hay}"
     fail=$((fail + 1))
@@ -204,7 +204,7 @@ echo
 echo "=== control: the classifier is actually running ==="
 # If classify_status_checks silently returned empty, several assert_not_contains
 # above would pass for the wrong reason.
-if [[ -n "${req}" ]] && printf '%s' "${req}" | grep -q 'claude-review'; then
+if [[ -n "${req}" ]] && grep -q 'claude-review' < <(printf '%s' "${req}"); then
   printf 'PASS: control -- classifier produced real output\n'
   pass=$((pass + 1))
 else

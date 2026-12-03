@@ -568,7 +568,7 @@ _verify_segment() {
   fi
 
   # An inline string cannot be hashed from the command line at all.
-  if printf '%s\n' "${seg}" | grep -qE "[[:space:]](${inline_flags})([[:space:]]|=)"; then
+  if grep -qE "[[:space:]](${inline_flags})([[:space:]]|=)" <<<"${seg}"; then
     _deny "text given inline; only a file can be verified" "${surface}"
   fi
 
@@ -1028,10 +1028,10 @@ _count_re() {
 _gh_destination() {
   local seg="$1" kind="$2" surface="$3" blank flags urls paths c n placeholder=0
   local -a cands=()
-  if printf '%s\n' "${_joined}" | tr '\n' ' ' | grep -qE '(^|[^A-Za-z0-9_])GH_REPO='; then
+  if grep -qE '(^|[^A-Za-z0-9_])GH_REPO=' < <(printf '%s\n' "${_joined}" | tr '\n' ' '); then
     _deny_dest "GH_REPO sets the destination repository outside the command; drop it and use gh -R <owner/name>" "${surface}"
   fi
-  if printf '%s\n' "${seg}" | grep -qE -- '[[:space:]]-R[^[:space:]]'; then
+  if grep -qE -- '[[:space:]]-R[^[:space:]]' <<<"${seg}"; then
     _deny_dest "attached -R<value> form; write -R <owner/name> with a space" "${surface}"
   fi
   blank="$(printf '%s\n' "${seg}" | sed -E "s/\"[^\"]*\"/\"\"/g; s/'[^']*'/''/g")"
@@ -1041,7 +1041,7 @@ _gh_destination() {
       _deny_dest "a repository (-R, --repo or github.com/) appears inside quoted text; the hook cannot tell it from the real option; name the repository outside quotes and keep it out of titles" "${surface}"
     fi
   done
-  if [[ "${kind}" == "api" ]] && printf '%s\n' "${seg}" | grep -qE -- "(^|[[:space:]\"'/])repositories/"; then
+  if [[ "${kind}" == "api" ]] && grep -qE -- "(^|[[:space:]\"'/])repositories/" <<<"${seg}"; then
     _deny_dest "gh api repositories/<id> names the repository by number; use repos/<owner>/<name>" "${surface}"
   fi
   flags="$(printf '%s\n' "${seg}" |
@@ -1134,8 +1134,8 @@ _destination_for_segment() {
       # git somewhere other than -C or the cwd, and origin would then be read
       # from the wrong place. The variables are looked for in the whole command
       # (_joined), since _scan has had leading assignments stripped.
-      if printf '%s\n' "${pre}" | grep -qE -- '[[:space:]]--(git-dir|work-tree)([[:space:]]|=)' ||
-        printf '%s\n' "${_joined}" | tr '\n' ' ' | grep -qE '(^|[^A-Za-z0-9_])GIT_(DIR|WORK_TREE)='; then
+      if grep -qE -- '[[:space:]]--(git-dir|work-tree)([[:space:]]|=)' <<<"${pre}" ||
+        grep -qE '(^|[^A-Za-z0-9_])GIT_(DIR|WORK_TREE)=' < <(printf '%s\n' "${_joined}" | tr '\n' ' '); then
         _deny_dest "--git-dir, --work-tree, GIT_DIR and GIT_WORK_TREE hide the destination repository; use git -C <dir> instead" "${surface}"
       fi
       # git applies several -C options cumulatively (`-C a -C ../b` is b's
@@ -1288,7 +1288,7 @@ _deny_checker() {
 # with a body argument. Anything else (GETs, state/label/title fields, read-only
 # queries) is not a text surface.
 _api_is_gated() {
-  printf '%s\n' "$1" | grep -qE -- "${_api_body_re}" || _gql_has_body "$1"
+  grep -qE -- "${_api_body_re}" <<<"$1" || _gql_has_body "$1"
 }
 
 # A GraphQL query is usually written across several lines inside a quoted
@@ -1299,8 +1299,8 @@ _api_is_gated() {
 # top) rather than the segment. Testing only the segment is the bug this
 # fixes. A match elsewhere on the line blocks too, which is the safe direction.
 _gql_has_body() {
-  printf '%s\n' "$1" | grep -qE 'graphql' || return 1
-  printf '%s\n' "${_scan_flat}" | grep -qE -- "${_gql_body_re}"
+  grep -qE 'graphql' <<<"$1" || return 1
+  grep -qE -- "${_gql_body_re}" <<<"${_scan_flat}"
 }
 
 # Verify every body field in one `gh api` segment. Only `-F/--field body=@<abs>`
@@ -1345,7 +1345,7 @@ _api_endpoints() {
 _api_pending_review() {
   local flat="${1//[\"\'\\]/}"
   [[ "${flat}" != *event* && "${flat}" != *[\$\`]* ]] || return 1
-  _api_endpoints "$1" | grep -qE '/pulls/[0-9]+/reviews/?([?]|$)'
+  grep -qE '/pulls/[0-9]+/reviews/?([?]|$)' < <(_api_endpoints "$1")
 }
 
 # 0 if the endpoint submits a pending review (POST .../reviews/ID/events).
@@ -1353,7 +1353,7 @@ _api_submits_review() {
   local flat="${1//[\"\'\\]/}" gql="${_scan_flat//[\"\'\\]/}"
   [[ "${flat}" == *graphql* && "${gql}" == *submitPullRequestReview* ]] && return 0
   # Anywhere in the segment, any ID token ($ID, quoted): matching too much only blocks.
-  printf '%s\n' "${flat}" | grep -qE '/pulls/[^/[:space:]]+/reviews/[^/[:space:]]+/events'
+  grep -qE '/pulls/[^/[:space:]]+/reviews/[^/[:space:]]+/events' <<<"${flat}"
 }
 
 # 0 for the GraphQL form of gh pr ready. Reads _scan_flat, as a query spans lines.
@@ -1444,7 +1444,7 @@ _check_titles() {
     fi
     [[ "${tag}" == "OK" ]] || dec="${raw}"
     # A word holding a whole command (bash -c "gh pr edit --title ...") is checked as one.
-    if [[ "${tag}" == "OK" && "${dec}" == *[[:space:]]* ]] && printf '%s\n' "${dec}" | grep -qE "${gh_re}"; then
+    if [[ "${tag}" == "OK" && "${dec}" == *[[:space:]]* ]] && grep -qE "${gh_re}" <<<"${dec}"; then
       _check_titles_in "${dec}"
     fi
     case "${dec}" in
@@ -1524,7 +1524,7 @@ _check_titles_in() {
   segs="$(_quoted_segments 1 "$1")"
   while IFS= read -r seg; do
     [[ -n "${seg}" ]] || continue
-    printf '%s\n' "${seg}" | grep -qE "${gh_re}" || continue
+    grep -qE "${gh_re}" <<<"${seg}" || continue
     tkind="$(_gh_cap_kind "${seg}")"
     [[ "${tkind}" == "pr" || "${tkind}" == "issue" ]] || continue
     _check_titles "${seg}" "${tkind}"
@@ -1572,7 +1572,7 @@ _echo_exempt_ok() {
   # More than one line, or `$c` and `$(cat f)`, which run text.
   [[ "${_joined}" != *$'\n'* && "${_joined}" != *'$'* && "${_joined}" != *"${bt}"* ]] || return 1
   # Text piped or sourced into these can run in the current shell (lastpipe, `. /dev/stdin`).
-  ! printf '%s\n' "${_joined}" | _unquote | tr -c '[:alnum:]_.' '\n' | grep -qxE 'bash|sh|zsh|ksh|dash|eval|source|xargs|\.'
+  ! grep -qxE 'bash|sh|zsh|ksh|dash|eval|source|xargs|\.' < <(printf '%s\n' "${_joined}" | _unquote | tr -c '[:alnum:]_.' '\n')
 }
 # First word only: `env echo`, `/bin/echo` and `command echo` keep every cd, on purpose.
 _echo_re='^[[:space:]({]*((then|do)[[:space:]]+)?(echo|printf)([[:space:]]|$)'
@@ -1582,9 +1582,9 @@ _inert_values() {
   if _echo_exempt_ok; then
     echo_ok=1
     while IFS= read -r seg; do
-      printf '%s\n' "${seg}" | grep -qE "${_echo_re}" || continue
+      grep -qE "${_echo_re}" <<<"${seg}" || continue
       # A gated verb inside echo/printf (`printf 'cd B' 'git commit' | fish`) would run after that cd.
-      if printf '%s\n' "${seg}" | grep -qE "${commit_re}|${gh_re}|${gh_more_re}|${api_re}"; then
+      if grep -qE "${commit_re}|${gh_re}|${gh_more_re}|${api_re}" <<<"${seg}"; then
         echo_ok=0
         break
       fi
@@ -1592,12 +1592,12 @@ _inert_values() {
   fi
   while IFS= read -r seg; do
     # One mode per segment, so no quoted value is subtracted twice.
-    if printf '%s\n' "${seg}" | grep -qE "${_echo_re}"; then
+    if grep -qE "${_echo_re}" <<<"${seg}"; then
       ((echo_ok)) || continue
       # Every quoted literal, never an unquoted word; a word starting with -v (printf -v) drops the segment.
-      printf '%s\n' "${seg}" | _unquote | grep -qE '[[:space:]]-v' && continue
+      grep -qE '[[:space:]]-v' < <(printf '%s\n' "${seg}" | _unquote) && continue
       mode="echo"
-    elif printf '%s\n' "${seg}" | grep -qE "${gh_re}"; then
+    elif grep -qE "${gh_re}" <<<"${seg}"; then
       mode=gh
     else
       continue
@@ -1725,8 +1725,8 @@ _gate_gh_more() {
   any="${inline}"
   [[ -z "${file}" ]] || any="${any}|${file}"
   # gh also takes -b'text', -bText and clusters like -db; the hook reads none of those.
-  printf '%s\n' "${seg}" | grep -qE -- "[[:space:]]-([[:alpha:]]+[${letters}]|[${letters}][^[:space:]=])" && joined=1
-  ((joined)) || printf '%s\n' "${seg}" | grep -qE -- "[[:space:]](${any})([[:space:]]|=)" || return 0
+  grep -qE -- "[[:space:]]-([[:alpha:]]+[${letters}]|[${letters}][^[:space:]=])" <<<"${seg}" && joined=1
+  ((joined)) || grep -qE -- "[[:space:]](${any})([[:space:]]|=)" <<<"${seg}" || return 0
   _suspended && exit 0
   _destination_for_segment "${seg}" gh "${surface}"
   if _dest_exempt "${kind}"; then
@@ -1739,7 +1739,7 @@ _gate_gh_more() {
     _deny "gh ${verb} --comment takes inline text only; post it with gh ${verb%% *} comment --body-file, then close without --comment" \
       "${surface}"
   fi
-  if [[ "${verb}" == 'pr merge' ]] && printf '%s\n' "${seg}" | grep -qE -- '[[:space:]](-t|--subject)([[:space:]]|=)'; then
+  if [[ "${verb}" == 'pr merge' ]] && grep -qE -- '[[:space:]](-t|--subject)([[:space:]]|=)' <<<"${seg}"; then
     _deny "gh pr merge --subject takes inline text only; drop it (the squash subject defaults to the PR title)" "${surface}"
   fi
   _verify_segment "${seg}" "${surface}" "${inline}" "${file}" gh "${kind}"
@@ -1760,15 +1760,15 @@ _verify_api_input() {
   path="$(_extract_path "${seg}" '--input')"
   if [[ "${seg}" == *graphql* ]]; then
     # GraphQL has no route (see _verify_api_segment); a query that can carry text never passes.
-    if [[ -f "${path}" ]] && jq -r '.query // "" | tostring' "${path}" 2>/dev/null |
-      grep -q 'markPullRequestReadyForReview'; then
+    if [[ -f "${path}" ]] &&
+      grep -q 'markPullRequestReadyForReview' < <(jq -r '.query // "" | tostring' "${path}" 2>/dev/null); then
       _deny "${_GQL_READY_DENY}" "PR ready for review"
     fi
     if [[ "${path}" != /* || "${path}" == /dev/* || ! -f "${path}" ]] ||
       ! jq -e 'type == "object"' "${path}" >/dev/null 2>&1 ||
       jq -e '[paths | select(.[-1] == "body")] | length > 0' "${path}" >/dev/null 2>&1 ||
-      jq -r '.query // "" | tostring' "${path}" 2>/dev/null | tr '\n' ' ' |
-      grep -qE -- "[^[:alnum:]_]body[[:space:]]*:|submitPullRequestReview"; then
+      grep -qE -- "[^[:alnum:]_]body[[:space:]]*:|submitPullRequestReview" \
+        < <(jq -r '.query // "" | tostring' "${path}" 2>/dev/null | tr '\n' ' '); then
       _deny "GraphQL --input that can carry text has no route; use gh pr/issue comment --body-file" "${surface}"
     fi
     return 0
@@ -1814,44 +1814,44 @@ _verify_api_input() {
 # A review or event endpoint whose PR or review ID comes from $( ) or backticks: the hook cannot see which call it is.
 _api_dynamic_review() {
   [[ "$1" == *"\$("* || "$1" == *"${bt}"* ]] || return 1
-  printf '%s\n' "${_scan_flat}" | grep -qE 'reviews|events|submitPullRequestReview'
+  grep -qE 'reviews|events|submitPullRequestReview' <<<"${_scan_flat}"
 }
 
 _gate_segment() {
   local seg="$1" pre cap_kind
-  if printf '%s\n' "${seg}" | grep -qE "${_wrapped_verb_re}|${_wrapped_more_re}"; then
+  if grep -qE "${_wrapped_verb_re}|${_wrapped_more_re}" <<<"${seg}"; then
     # Only a wrapper before the verb counts: `git commit -F f | xargs echo` is
     # not wrapped.
     pre="$(printf '%s\n' "${seg}" | sed -E 's/(^|[^[:alnum:]_.-])(git|gh)[[:space:]].*$//')"
-    if printf '%s\n' "${pre}" | grep -qE "${_wrapper_re}"; then
+    if grep -qE "${_wrapper_re}" <<<"${pre}"; then
       _suspended && exit 0
       _deny_dest "xargs and env -C run the command with arguments or a directory the hook cannot see; run git -C <dir> commit or gh -R <owner/name> directly" "commit message or PR/issue body"
     fi
   fi
-  if printf '%s\n' "${seg}" | grep -qE "${commit_re}"; then
+  if grep -qE "${commit_re}" <<<"${seg}"; then
     _suspended && exit 0
     _verify_segment "${seg}" "commit message" '-m|--message' '-F|--file' commit commit
-  elif printf '%s\n' "${seg}" | grep -qE "${gh_re}"; then
+  elif grep -qE "${gh_re}" <<<"${seg}"; then
     # Titles get a length check (_check_titles) and still no visual approval; only a body flag gates here.
-    if printf '%s\n' "${seg}" | grep -qE '[[:space:]](-b|--body|-F|--body-file)([[:space:]]|=)'; then
+    if grep -qE '[[:space:]](-b|--body|-F|--body-file)([[:space:]]|=)' <<<"${seg}"; then
       _suspended && exit 0
       cap_kind="$(_gh_cap_kind "${seg}")"
-      if [[ "${cap_kind}" == pr ]] && printf '%s\n' "${seg}" | grep -qE 'pr[[:space:]]+create([[:space:]]|$)' &&
+      if [[ "${cap_kind}" == pr ]] && grep -qE 'pr[[:space:]]+create([[:space:]]|$)' <<<"${seg}" &&
         _is_draft "${seg}"; then
         LINT_ONLY=1
       fi
       _verify_segment "${seg}" "PR/issue body" '-b|--body' '-F|--body-file' gh "${cap_kind}"
       LINT_ONLY=0
     fi
-  elif printf '%s\n' "${seg}" | grep -qE "${ready_re}"; then
+  elif grep -qE "${ready_re}" <<<"${seg}"; then
     _has_undo "${seg}" && return 0
     _suspended && exit 0
     _destination_for_segment "${seg}" gh "PR ready for review"
     _dest_exempt pr && return 0
     _deny "gh pr ready on a review route; Andrew clicks Ready for review in the GitHub UI" "PR ready for review"
-  elif printf '%s\n' "${seg}" | grep -qE "${gh_more_re}"; then
+  elif grep -qE "${gh_more_re}" <<<"${seg}"; then
     _gate_gh_more "${seg}"
-  elif printf '%s\n' "${seg}" | grep -qE "${api_re}"; then
+  elif grep -qE "${api_re}" <<<"${seg}"; then
     # An ID from $( ) or backticks can hide a submit (`$(printf 77)` has a space, so _api_submits_review misses it).
     if _api_dynamic_review "${seg}"; then
       _suspended && exit 0
@@ -1876,7 +1876,7 @@ _gate_segment() {
       _suspended && exit 0
       _deny "${_GQL_READY_DENY}" "PR ready for review"
     fi
-    if printf '%s\n' "${seg}" | grep -qE -- '[[:space:]]--input([[:space:]]|=)'; then
+    if grep -qE -- '[[:space:]]--input([[:space:]]|=)' <<<"${seg}"; then
       _suspended && exit 0
       _verify_api_input "${seg}"
       LINT_ONLY=0
