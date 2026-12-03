@@ -176,6 +176,13 @@ Q_APR="mutation(${S}b: String!) { addPullRequestReview(input: {pullRequestId: \"
 _case "addPullRequestReview, approved: blocked" 2 "Submit review" "${REVIEW}" "gh api graphql -f query='${Q_APR}' -F b=@${CLEAN}"
 _case "addPullRequestReview from an exempt checkout: blocked" 2 "Submit review" "${EXEMPT}" \
   "gh api graphql -f query='${Q_APR}' -F b=@${CLEAN}"
+# An operation named like the review call must not hide that call.
+Q_APR_NAMED="mutation addPullRequestReview(${S}b: String!) { addPullRequestReview(input: {pullRequestId: \"P\", body: ${S}b}) { clientMutationId } }"
+_case "operation named addPullRequestReview, same call: blocked" 2 "Submit review" "${EXEMPT}" \
+  "gh api graphql -f query='${Q_APR_NAMED}' -F b=@${CLEAN}"
+Q_SUB_NOVARS="mutation submitPullRequestReview { submitPullRequestReview(input: {pullRequestReviewId: \"R\", event: COMMENT, body: ${S}b}) { clientMutationId } }"
+_case "operation named submitPullRequestReview, no vars: blocked" 2 "BLOCKED" "${EXEMPT}" \
+  "gh api graphql -f query='${Q_SUB_NOVARS}' -F b=@${CLEAN}"
 _case "multi-line query: blocked" 2 "spans lines" "${REVIEW}" \
   "gh api graphql -F b=@${CLEAN} -f query='mutation(\$b: String!) {
   addComment(input: {subjectId: \"X\", body: \$b}) { clientMutationId }
