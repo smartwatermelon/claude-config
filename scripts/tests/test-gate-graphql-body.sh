@@ -6,8 +6,10 @@ unset CDPATH GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOOK="${HOOK:-$(cd "${HERE}/.." && pwd)/hook-block-personify.sh}"
-TMP="$(mktemp -d)"
-TMP="$(cd "${TMP}" && pwd -P)"
+TMP="$(mktemp -d)" || exit 1
+TMP="$(cd "${TMP}" && pwd -P)" || exit 1
+# Never let the trap delete anything but a fresh mktemp dir.
+[[ -n "${TMP}" && "${TMP}" == */tmp.* ]] || { echo "bad temp dir: '${TMP}'" >&2; exit 1; }
 trap 'rm -rf "${TMP}"' EXIT
 
 export HOME="${TMP}/home"
