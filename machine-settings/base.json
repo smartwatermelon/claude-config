@@ -63,6 +63,7 @@
         "api.github.com",
         "*.githubusercontent.com",
         "api.anthropic.com",
+        "api.openai.com",
         "registry.npmjs.org",
         "semgrep.dev",
         "*.semgrep.dev",
