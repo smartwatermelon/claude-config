@@ -193,7 +193,7 @@ Expected: every case passes. Then `shellcheck -S info hooks/run-review.sh` shows
 **Interfaces:**
 
 - Consumes: `<dir>/outcome`, `<dir>/text`, `<dir>/notice` from Task 1.
-- Produces: `openai_review_finish` sets the global `OPENAI_GATE` to `pass` | `block` | `setup` | `incomplete` | `notrun`, keeps the raw normalized text (markers included) in the global `OPENAI_OUTPUT`, prints the review through `strip_structured_blocking` under `=== OPENAI REVIEW (<model>) ===` (or `=== OPENAI REVIEW (<model>, cached) ===` for a cached verdict, which prints the stored text), writes the review-log line from the Outcomes table, and on `pass` writes `PASS` to `${CACHE_DIR}/openai-${REVIEW_MODE}-${DIFF_HASH}`. Returns 0.
+- Produces: `openai_review_finish` sets the global `OPENAI_GATE` to `pass` | `block` | `setup` | `incomplete` | `notrun`, keeps the raw normalized text (markers included) in the global `OPENAI_OUTPUT`, prints the review through `strip_structured_blocking` under `=== OPENAI REVIEW (<model>) ===` (or `=== OPENAI REVIEW (<model>, cached) ===` for a cached verdict, which prints the stored text), writes the review-log line from the Outcomes table, and on `pass` or `block` writes the verdict (`PASS` or `FAIL`) on line 1 and the raw normalized text after it to `${CACHE_DIR}/openai-${REVIEW_MODE}-${DIFF_HASH}`. On a later run with that file, it skips the call, sets the gate from line 1, and prints the stored text. Returns 0.
 - Produces: `openai_review_cached_pass` returns 0 when that cache file holds `PASS` (or the owner is not allowed), else 1.
 
 - [ ] **Step 1: Write the failing tests**
