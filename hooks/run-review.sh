@@ -235,6 +235,8 @@ REVIEW_OPENAI_CURL_BIN="${REVIEW_OPENAI_CURL_BIN:-curl}"
 REVIEW_OPENAI_API_BASE="${REVIEW_OPENAI_API_BASE:-https://api.openai.com}"
 # gpt-5.5: newest non-pro, non-mini model the key listed (2026-11-16). Pro costs far more.
 REVIEW_OPENAI_MODEL=$(git config --get review.openaiModel 2>/dev/null || echo "gpt-5.5")
+# The verdict cache is keyed by model too: a FAIL from one model is not the answer for another.
+REVIEW_OPENAI_MODEL_SLUG="${REVIEW_OPENAI_MODEL//[^A-Za-z0-9._-]/_}"
 # Floors, not defaults, for small values: an outage passes, so a tiny timeout or cap must not force one.
 # Commit mode has its own, shorter wait: the Claude reviewers run in parallel and take 60-120 s.
 if [[ "${REVIEW_MODE}" == "commit" ]]; then
@@ -256,10 +258,19 @@ readonly REVIEW_OPENAI_MAX_DIFF_BYTES=200000
 readonly REVIEW_OPENAI_ALLOWED_OWNERS="smartwatermelon nightowlstudiollc twistedmelonman"
 REVIEW_OPENAI_ORIGIN_OWNER=""
 _openai_origin_url=$(git remote get-url origin 2>/dev/null) || _openai_origin_url=""
+_openai_owner=""
 if [[ "${_openai_origin_url}" =~ ^(git@github\.com:|ssh://git@github\.com/|https://github\.com/)([A-Za-z0-9-]+)/ ]]; then
-  REVIEW_OPENAI_ORIGIN_OWNER=$(printf '%s' "${BASH_REMATCH[2]}" | tr '[:upper:]' '[:lower:]')
+  _openai_owner="${BASH_REMATCH[2]}"
+elif [[ "${_openai_origin_url}" =~ ^(git@([A-Za-z0-9][A-Za-z0-9._-]*):|ssh://git@([A-Za-z0-9][A-Za-z0-9._-]*)/)([A-Za-z0-9-]+)/ ]]; then
+  # SSH host alias: ssh -G parses the config (no network); must say github.com. Leading alnum: never an ssh option.
+  _openai_host="${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
+  _openai_owner="${BASH_REMATCH[4]}"
+  _openai_ssh_cfg=$("${REVIEW_OPENAI_SSH_BIN:-ssh}" -G "${_openai_host}" </dev/null 2>/dev/null) || _openai_ssh_cfg=""
+  grep -qixE 'hostname[[:space:]]+github\.com' <<<"${_openai_ssh_cfg}" || _openai_owner=""
+  unset _openai_host _openai_ssh_cfg
 fi
-unset _openai_origin_url
+[[ -z "${_openai_owner}" ]] || REVIEW_OPENAI_ORIGIN_OWNER=$(printf '%s' "${_openai_owner}" | tr '[:upper:]' '[:lower:]')
+unset _openai_origin_url _openai_owner
 REVIEW_OPENAI_OWNER_ALLOWED=0
 [[ -n "${REVIEW_OPENAI_ORIGIN_OWNER}" && " ${REVIEW_OPENAI_ALLOWED_OWNERS} " == *" ${REVIEW_OPENAI_ORIGIN_OWNER} "* ]] \
   && REVIEW_OPENAI_OWNER_ALLOWED=1
@@ -386,7 +397,8 @@ openai_review_run() {
   # Order: transport, HTTP class, .error, status, text. Status is checked first,
   # so a truncated answer is never read as a verdict.
   if ((rc == 28)); then
-    _openai_set_outcome "${dir}" outage "no answer within ${REVIEW_OPENAI_TIMEOUT}s (git config ${REVIEW_OPENAI_TIMEOUT_KEY})"
+    _openai_set_outcome "${dir}" outage \
+      "no answer within ${REVIEW_OPENAI_TIMEOUT}s (ask Andrew to raise git config ${REVIEW_OPENAI_TIMEOUT_KEY})"
     return 0
   fi
   if ((rc != 0)); then
@@ -455,7 +467,7 @@ openai_review_start() {
     return 0
   fi
   # A cached verdict for this exact diff is the answer: re-running must not re-roll a FAIL into a PASS.
-  local cache="${CACHE_DIR}/openai-${REVIEW_MODE}-${DIFF_HASH}" cached=""
+  local cache="${CACHE_DIR}/openai-${REVIEW_MODE}-${REVIEW_OPENAI_MODEL_SLUG}-${DIFF_HASH}" cached=""
   [[ ! -f "${cache}" ]] || IFS= read -r cached <"${cache}" || true
   if [[ "${cached}" == "PASS" || "${cached}" == "FAIL" ]]; then
     _openai_outcome="cached"
@@ -497,7 +509,7 @@ _openai_show() {
 # openai_review_cached_pass: 0 when this diff needs no OpenAI call (a cached PASS, or the owner is not allowed).
 openai_review_cached_pass() {
   [[ "${REVIEW_OPENAI_OWNER_ALLOWED}" == "1" ]] || return 0
-  local cache="${CACHE_DIR}/openai-${REVIEW_MODE}-${DIFF_HASH}" cached=""
+  local cache="${CACHE_DIR}/openai-${REVIEW_MODE}-${REVIEW_OPENAI_MODEL_SLUG}-${DIFF_HASH}" cached=""
   [[ ! -f "${cache}" ]] || IFS= read -r cached <"${cache}" || true
   [[ "${cached}" == "PASS" ]]
 }
@@ -506,7 +518,7 @@ openai_review_cached_pass() {
 # The caller turns OPENAI_GATE into the exit code. Returns 0.
 openai_review_finish() {
   local outcome="${_openai_outcome}" word=""
-  local cache="${CACHE_DIR}/openai-${REVIEW_MODE}-${DIFF_HASH}"
+  local cache="${CACHE_DIR}/openai-${REVIEW_MODE}-${REVIEW_OPENAI_MODEL_SLUG}-${DIFF_HASH}"
   OPENAI_GATE="notrun"
   OPENAI_OUTPUT=""
   OPENAI_FIX_NOW=""

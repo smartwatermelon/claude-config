@@ -14,9 +14,9 @@
 #   - HTTP 429 insufficient_quota keeps the "credit used up" text;
 #   - a verdict gates the push: BLOCKING findings exit 1 (after the
 #     unverifiable-claim downgrade), warnings do not;
-#   - PASS and FAIL verdicts are cached by diff hash: an identical diff gets
-#     the same answer with no call, and a cached Claude PASS alone never
-#     skips OpenAI;
+#   - PASS and FAIL verdicts are cached by model and diff hash: an identical
+#     diff gets the same answer with no call, a new model gets a new call, and
+#     a cached Claude PASS alone never skips OpenAI;
 #   - the key reaches curl on stdin only, never in argv;
 #   - never retried: one curl call per run at most;
 #   - REVIEW_OPENAI_DISABLE=1 never reads the OpenAI key;
@@ -26,9 +26,10 @@
 #     OpenAI FIX_NOW findings are printed and never block;
 #   - one ledger line per call, auth "openai-api", with token usage;
 #   - only repos whose origin owner is on the fixed allowlist go to OpenAI:
-#     any other owner, or no origin, means no key read and no call.
+#     any other owner, or no origin, means no key read and no call; an SSH
+#     host alias counts only when `ssh -G` resolves it to github.com.
 #
-# `security`, `claude` and `curl` are mocks. No keychain or network is used.
+# `security`, `claude`, `curl` and (where set) `ssh` are mocks. No keychain or network is used.
 #
 # Run: bats tests/test_run_review_openai.bats
 
@@ -265,7 +266,7 @@ _curl_calls() {
   run _run_full_diff
   [ "$status" -eq 0 ]
   [[ "$output" == *"OpenAI review INCOMPLETE (no answer within 300s"* ]]
-  grep -qF 'openai: INCOMPLETE (no answer within 300s' "${EXPECTED_LOG}"
+  grep -qF 'openai: INCOMPLETE (no answer within 300s (ask Andrew to raise git config review.openaiTimeout))' "${EXPECTED_LOG}"
   [ "$(_curl_calls)" -eq 1 ]
 }
 
@@ -391,6 +392,66 @@ _set_origin() {
   _set_origin git@gitlab.com:smartwatermelon/test-repo.git
   run _run_full_diff
   [ "$(_curl_calls)" -eq 0 ]
+}
+
+# _ssh_stub <hostname>|fail: a stub ssh. -G prints that hostname (as ssh -G does), or the stub exits 255.
+_ssh_stub() {
+  printf '%s\n' "$1" >"${MOCK_DIR}/ssh-hostname"
+  cat >"${MOCK_DIR}/ssh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${MOCK_DIR}/ssh-calls"
+h=$(<"${MOCK_DIR}/ssh-hostname")
+[[ "${h}" != "fail" ]] || exit 255
+printf 'user git\nhostname %s\nport 22\n' "${h}"
+EOF
+  chmod +x "${MOCK_DIR}/ssh"
+}
+
+@test "SSH host alias that resolves to github.com, allowed owner: the call is made" {
+  touch "${MOCK_DIR}/has-openai-key"
+  _ssh_stub github.com
+  _set_origin git@github-smartwatermelon:smartwatermelon/claude-config.git
+  run _run_full_diff REVIEW_OPENAI_SSH_BIN="${MOCK_DIR}/ssh"
+  [ "$status" -eq 0 ]
+  [ "$(_curl_calls)" -eq 1 ]
+  grep -qx -- '-G github-smartwatermelon' "${MOCK_DIR}/ssh-calls"
+}
+
+@test "ssh:// host alias that resolves to GitHub.com (any case): the call is made" {
+  touch "${MOCK_DIR}/has-openai-key"
+  _ssh_stub GitHub.com
+  _set_origin ssh://git@gh-alias/twistedmelonman/repo.git
+  run _run_full_diff REVIEW_OPENAI_SSH_BIN="${MOCK_DIR}/ssh"
+  [ "$(_curl_calls)" -eq 1 ]
+}
+
+@test "SSH host alias that resolves to gitlab.com: no key read, no call" {
+  touch "${MOCK_DIR}/has-openai-key"
+  _ssh_stub gitlab.com
+  _set_origin git@github-smartwatermelon:smartwatermelon/claude-config.git
+  run _run_full_diff REVIEW_OPENAI_SSH_BIN="${MOCK_DIR}/ssh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"OpenAI review not run: origin owner 'unknown'"* ]]
+  ! grep -q 'openai-reviewer-api-key' "${MOCK_DIR}/security-calls" || false
+  [ "$(_curl_calls)" -eq 0 ]
+}
+
+@test "SSH host alias with a failing ssh: no call" {
+  touch "${MOCK_DIR}/has-openai-key"
+  _ssh_stub fail
+  _set_origin git@github-smartwatermelon:smartwatermelon/claude-config.git
+  run _run_full_diff REVIEW_OPENAI_SSH_BIN="${MOCK_DIR}/ssh"
+  [ "$status" -eq 0 ]
+  [ "$(_curl_calls)" -eq 0 ]
+}
+
+@test "SSH host that starts with a dash is never passed to ssh" {
+  touch "${MOCK_DIR}/has-openai-key"
+  _ssh_stub github.com
+  _set_origin git@-oProxyCommand:smartwatermelon/claude-config.git
+  run _run_full_diff REVIEW_OPENAI_SSH_BIN="${MOCK_DIR}/ssh"
+  [ "$(_curl_calls)" -eq 0 ]
+  [ ! -e "${MOCK_DIR}/ssh-calls" ]
 }
 
 @test "the allowlist cannot be widened from the environment" {
@@ -568,6 +629,20 @@ _openai_answer() {
   grep -qF 'openai: cached PASS' "${EXPECTED_LOG}"
 }
 
+@test "full-diff: a cached FAIL for one model is not used after the model changes" {
+  touch "${MOCK_DIR}/has-openai-key"
+  cp "${BATS_TEST_DIRNAME}/fixtures/openai-response-blocking.json" "${MOCK_DIR}/resp.json"
+  run _run_full_diff          # gpt-5.5 FAIL is cached
+  [ "$status" -eq 1 ]
+  [ "$(_curl_calls)" -eq 1 ]
+  git -C "${TMPDIR_TEST}" config review.openaiModel other-model
+  _openai_answer '{"verdict":"PASS","blocking":false,"findings":[]}'
+  run _run_full_diff          # identical diff, new model: a new call
+  [ "$status" -eq 0 ]
+  [ "$(_curl_calls)" -eq 2 ]
+  ! grep -qF 'openai: cached FAIL' "${EXPECTED_LOG}" || false
+}
+
 @test "full-diff: outages and setup faults are never cached" {
   touch "${MOCK_DIR}/has-openai-key"
   printf '500' >"${MOCK_DIR}/http-code"
@@ -711,7 +786,7 @@ _openai_answer() {
   [ "$status" -eq 0 ]
   cache_dir="${TMPDIR_TEST}/.git/claude-review-cache"
   oc=$(compgen -G "${cache_dir}/openai-commit-*")
-  hash="${oc##*/openai-commit-}"
+  hash="${oc##*-}"   # openai-commit-<model>-<hash>: the hash follows the last dash
   [[ "${hash}" =~ ^[0-9a-f]{64}$ ]]
   # The whole-review cache file the early exit reads; nothing in the script writes it today.
   rm -f "${oc}"
