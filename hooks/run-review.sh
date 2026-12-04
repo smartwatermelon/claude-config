@@ -242,11 +242,24 @@ REVIEW_OPENAI_MAX_OUTPUT_TOKENS=$(git config --get --type=int review.openaiMaxOu
 # Larger diffs are skipped, not truncated; 200000 bytes is about 50k input tokens.
 REVIEW_OPENAI_MAX_DIFF_BYTES=$(git config --get --type=int review.openaiMaxDiffBytes 2>/dev/null || echo "200000")
 
-# Read once, and only in full-diff mode: a commit never touches this Keychain item.
+# Only GitHub repos with these origin owners go to OpenAI; employer code never does.
+# No env var or git config can add an owner.
+readonly REVIEW_OPENAI_ALLOWED_OWNERS="smartwatermelon nightowlstudiollc twistedmelonman"
+REVIEW_OPENAI_ORIGIN_OWNER=""
+_openai_origin_url=$(git remote get-url origin 2>/dev/null) || _openai_origin_url=""
+if [[ "${_openai_origin_url}" =~ ^(git@github\.com:|ssh://git@github\.com/|https://github\.com/)([A-Za-z0-9-]+)/ ]]; then
+  REVIEW_OPENAI_ORIGIN_OWNER=$(printf '%s' "${BASH_REMATCH[2]}" | tr '[:upper:]' '[:lower:]')
+fi
+unset _openai_origin_url
+REVIEW_OPENAI_OWNER_ALLOWED=0
+[[ -n "${REVIEW_OPENAI_ORIGIN_OWNER}" && " ${REVIEW_OPENAI_ALLOWED_OWNERS} " == *" ${REVIEW_OPENAI_ORIGIN_OWNER} "* ]] \
+  && REVIEW_OPENAI_OWNER_ALLOWED=1
+
+# Read once, and only in full-diff mode for an allowed owner: a commit never touches this Keychain item.
 REVIEW_OPENAI_KEY=""
 # 1 when the item exists but could not be read: the skip notice then names the fix (#846).
 REVIEW_OPENAI_KEY_UNREADABLE=0
-if [[ "${REVIEW_MODE}" == "full-diff" && "${REVIEW_OPENAI_DISABLE:-}" != "1" ]]; then
+if [[ "${REVIEW_MODE}" == "full-diff" && "${REVIEW_OPENAI_DISABLE:-}" != "1" && "${REVIEW_OPENAI_OWNER_ALLOWED}" == "1" ]]; then
   _openai_key_account="${USER:-}"
   [[ -n "${_openai_key_account}" ]] || _openai_key_account=$(id -un 2>/dev/null) || _openai_key_account=""
   _openai_key_rc=0
@@ -362,6 +375,12 @@ openai_review_run() {
 # Sets _openai_dir (and _openai_pid when a call started).
 openai_review_start() {
   local prompt="$1"
+  _openai_dir=""
+  if [[ "${REVIEW_OPENAI_OWNER_ALLOWED}" != "1" ]]; then
+    # Expected for every repo outside the allowlist, so an info line, not a warning.
+    log_info "OpenAI review not run: origin owner '${REVIEW_OPENAI_ORIGIN_OWNER:-unknown}' is not one of: ${REVIEW_OPENAI_ALLOWED_OWNERS}"
+    return 0
+  fi
   _openai_dir=$(mktemp -d 2>/dev/null) || {
     _openai_dir=""
     log_warn "OpenAI review skipped: mktemp failed"

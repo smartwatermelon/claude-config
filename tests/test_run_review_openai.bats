@@ -11,7 +11,9 @@
 #   - the key reaches curl on stdin only, never in argv;
 #   - never retried: one curl call per run at most;
 #   - commit mode and REVIEW_OPENAI_DISABLE=1 never read the OpenAI key;
-#   - one ledger line per call, auth "openai-api", with token usage.
+#   - one ledger line per call, auth "openai-api", with token usage;
+#   - only repos whose origin owner is on the fixed allowlist go to OpenAI:
+#     any other owner, or no origin, means no key read and no call.
 #
 # `security`, `claude` and `curl` are mocks. No keychain or network is used.
 #
@@ -33,6 +35,8 @@ setup() {
   printf 'echo hello\n' >>"${TMPDIR_TEST}/foo.sh"
   git -C "${TMPDIR_TEST}" add foo.sh
   GIT_CONFIG_GLOBAL=/dev/null git -C "${TMPDIR_TEST}" commit -q -m "branch change"
+  # An allowed owner, so the OpenAI pass runs unless a test changes origin.
+  git -C "${TMPDIR_TEST}" remote add origin git@github.com:smartwatermelon/test-repo.git
 
   export EXPECTED_LOG="${TMPDIR_TEST}/.git/last-review-result.log"
 
@@ -311,4 +315,67 @@ _curl_calls() {
   [ "$status" -eq 0 ]
   jq -se '[.[] | select(.auth == "openai-api")] | length == 1
           and .[0].exit == 28 and .[0].http == 0 and .[0].input_tokens == null' "${LEDGER}"
+}
+
+# _set_origin <url>: replace the test repo's origin.
+_set_origin() {
+  git -C "${TMPDIR_TEST}" remote set-url origin "$1"
+}
+
+@test "owner not on the allowlist: no key read, no call, info line, exit unchanged" {
+  touch "${MOCK_DIR}/has-openai-key"
+  _set_origin git@github.com:some-employer/service.git
+  run _run_full_diff
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"OpenAI review not run: origin owner 'some-employer' is not one of: smartwatermelon nightowlstudiollc twistedmelonman"* ]]
+  ! grep -q 'openai-reviewer-api-key' "${MOCK_DIR}/security-calls" || false
+  [ "$(_curl_calls)" -eq 0 ]
+  [[ "$output" != *"OPENAI REVIEW"* ]]
+}
+
+@test "owner not on the allowlist + adversarial BLOCKING: still exit 1, no call" {
+  touch "${MOCK_DIR}/has-openai-key" "${MOCK_DIR}/claude-block"
+  _set_origin https://github.com/some-employer/service.git
+  run _run_full_diff
+  [ "$status" -eq 1 ]
+  [ "$(_curl_calls)" -eq 0 ]
+}
+
+@test "no origin remote: no key read, no call" {
+  touch "${MOCK_DIR}/has-openai-key"
+  git -C "${TMPDIR_TEST}" remote remove origin
+  run _run_full_diff
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"OpenAI review not run: origin owner 'unknown'"* ]]
+  ! grep -q 'openai-reviewer-api-key' "${MOCK_DIR}/security-calls" || false
+  [ "$(_curl_calls)" -eq 0 ]
+}
+
+@test "lookalike owner (allowed name as a prefix) is not allowed" {
+  touch "${MOCK_DIR}/has-openai-key"
+  _set_origin git@github.com:smartwatermelon-fork/test-repo.git
+  run _run_full_diff
+  [ "$(_curl_calls)" -eq 0 ]
+}
+
+@test "non-GitHub host with an allowed owner name is not allowed" {
+  touch "${MOCK_DIR}/has-openai-key"
+  _set_origin git@gitlab.com:smartwatermelon/test-repo.git
+  run _run_full_diff
+  [ "$(_curl_calls)" -eq 0 ]
+}
+
+@test "the allowlist cannot be widened from the environment" {
+  touch "${MOCK_DIR}/has-openai-key"
+  _set_origin git@github.com:some-employer/service.git
+  run _run_full_diff REVIEW_OPENAI_ALLOWED_OWNERS=some-employer REVIEW_OPENAI_OWNER_ALLOWED=1
+  [ "$(_curl_calls)" -eq 0 ]
+}
+
+@test "allowed owner over https, any letter case: the call is made" {
+  touch "${MOCK_DIR}/has-openai-key"
+  _set_origin https://github.com/NightOwlStudioLLC/site.git
+  run _run_full_diff
+  [ "$status" -eq 0 ]
+  [ "$(_curl_calls)" -eq 1 ]
 }
