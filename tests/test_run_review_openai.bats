@@ -12,6 +12,11 @@
 #     error, HTTP 408/429/5xx, diff over the byte cap, status not completed,
 #     an answer that is not schema JSON;
 #   - HTTP 429 insufficient_quota keeps the "credit used up" text;
+#   - a verdict gates the push: BLOCKING findings exit 1 (after the
+#     unverifiable-claim downgrade), warnings do not;
+#   - PASS and FAIL verdicts are cached by diff hash: an identical diff gets
+#     the same answer with no call, and a cached Claude PASS alone never
+#     skips OpenAI;
 #   - the key reaches curl on stdin only, never in argv;
 #   - never retried: one curl call per run at most;
 #   - REVIEW_OPENAI_DISABLE=1 never reads the OpenAI key;
@@ -79,7 +84,7 @@ for a in "$@"; do [[ "$a" == "--version" ]] && { echo "mock-claude 0.0.1"; exit 
 cat >/dev/null
 if [[ -f "${MOCK_DIR}/claude-block" ]]; then
   jq -n '{type:"result",subtype:"success",is_error:false,total_cost_usd:0.05,
-          result:"VERDICT: FAIL",
+          result:"",
           structured_output:{verdict:"FAIL",blocking:true,
             findings:[{severity:"BLOCKING",location:"foo.sh:2",issue:"broken echo",details:"d"}]}}'
   exit 0
@@ -150,7 +155,8 @@ _curl_calls() {
   touch "${MOCK_DIR}/has-openai-key"
   run _run_full_diff
   [ "$status" -eq 0 ]
-  [[ "$output" == *"=== OPENAI REVIEW (advisory, non-blocking; gpt-5.5) ==="* ]]
+  [[ "$output" == *"=== OPENAI REVIEW (gpt-5.5) ==="* ]]
+  [[ "$output" != *"advisory"* ]]
   [[ "$output" == *"VERDICT: PASS"* ]]
   grep -qF 'openai: PASS' "${EXPECTED_LOG}"
   [ "$(_curl_calls)" -eq 1 ]
@@ -297,17 +303,6 @@ _curl_calls() {
   grep -qF 'openai: BLOCKED (setup: REVIEW_OPENAI_DISABLE=1)' "${EXPECTED_LOG}"
   ! grep -q 'openai-reviewer-api-key' "${MOCK_DIR}/security-calls" || false
   [ "$(_curl_calls)" -eq 0 ]
-}
-
-@test "cached PASS: skipped with a notice, no call" {
-  touch "${MOCK_DIR}/has-openai-key"
-  run _run_full_diff
-  [ "$status" -eq 0 ]
-  [ "$(_curl_calls)" -eq 1 ]
-  run _run_full_diff
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"OpenAI review skipped: cached PASS"* ]]
-  [ "$(_curl_calls)" -eq 1 ]
 }
 
 @test "ledger: one openai-api line with token usage" {
@@ -473,4 +468,110 @@ _set_origin() {
   [ "$(_curl_calls)" -eq 1 ]
   jq -e '.max_output_tokens == 8000' "${MOCK_DIR}/body-seen.json"
   grep -qE -- '--max-time 120( |$)' "${MOCK_DIR}/curl-argv"
+}
+
+@test "full-diff: OpenAI BLOCKING + adversarial PASS: exit 1, override code issued" {
+  touch "${MOCK_DIR}/has-openai-key"
+  cp "${BATS_TEST_DIRNAME}/fixtures/openai-response-blocking.json" "${MOCK_DIR}/resp.json"
+  run _run_full_diff
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"OpenAI review found blocking issues"* ]]
+  grep -qF 'openai: FAIL (blocking)' "${EXPECTED_LOG}"
+  grep -qE '^override-code: [0-9a-f]{6}$' "${EXPECTED_LOG}"
+}
+
+@test "full-diff: adversarial BLOCKING + OpenAI BLOCKING: both sets of findings shown" {
+  touch "${MOCK_DIR}/has-openai-key" "${MOCK_DIR}/claude-block"
+  cp "${BATS_TEST_DIRNAME}/fixtures/openai-response-blocking.json" "${MOCK_DIR}/resp.json"
+  run _run_full_diff
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"broken echo"* ]]
+  [[ "$output" == *"Unsafe deletion when DIR is empty or unset"* ]]
+}
+
+# _openai_answer <json-object>: make the mock return a completed response whose text is that object.
+_openai_answer() {
+  jq -n --arg t "$1" '{status:"completed",usage:{input_tokens:1,output_tokens:1},
+    output:[{type:"message",content:[{type:"output_text",text:$t}]}]}' >"${MOCK_DIR}/resp.json"
+}
+
+@test "full-diff: OpenAI WARNING only: exit 0" {
+  touch "${MOCK_DIR}/has-openai-key"
+  _openai_answer '{"verdict":"FAIL","blocking":false,"findings":[{"severity":"WARNING","location":"foo.sh:2","issue":"echo could use printf","details":"style"}]}'
+  run _run_full_diff
+  [ "$status" -eq 0 ]
+  grep -qF 'openai: FAIL (warnings only)' "${EXPECTED_LOG}"
+}
+
+@test "full-diff: OpenAI BLOCKING claim about an external tool is downgraded" {
+  # Same finding tests/test_unverifiable_claim_downgrade.bats already downgrades (#555 class).
+  touch "${MOCK_DIR}/has-openai-key"
+  _openai_answer '{"verdict":"FAIL","blocking":true,"findings":[{"severity":"BLOCKING","location":"foo.sh:2","issue":"sed uses POSIX bracket expression not supported by macOS BSD sed","details":"macOS BSD sed does not support POSIX bracket expressions like [[:space:]]."}]}'
+  run _run_full_diff
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"SEVERITY: WARNING"* ]]
+}
+
+@test "full-diff: an identical diff gets the cached FAIL, no second call" {
+  touch "${MOCK_DIR}/has-openai-key"
+  cp "${BATS_TEST_DIRNAME}/fixtures/openai-response-blocking.json" "${MOCK_DIR}/resp.json"
+  run _run_full_diff          # Claude PASS (cached), OpenAI blocks (cached)
+  [ "$status" -eq 1 ]
+  _openai_answer '{"verdict":"PASS","blocking":false,"findings":[]}'   # a re-roll would now pass
+  run _run_full_diff          # identical diff
+  [ "$status" -eq 1 ]
+  [ "$(_curl_calls)" -eq 1 ]
+  grep -qF 'openai: cached FAIL (blocking)' "${EXPECTED_LOG}"
+  # The cached run shows the stored findings again, so the agent knows what to fix.
+  [[ "$output" == *"=== OPENAI REVIEW (gpt-5.5, cached) ==="* ]]
+  [[ "$output" == *"Unsafe deletion when DIR is empty or unset"* ]]
+}
+
+@test "full-diff: Claude cached PASS with no OpenAI cache still calls OpenAI" {
+  touch "${MOCK_DIR}/has-openai-key"
+  run _run_full_diff                                                         # caches both PASS
+  rm -f "${TMPDIR_TEST}"/.git/claude-review-cache/openai-full-diff-*         # CACHE_DIR = ${GIT_DIR_PATH}/claude-review-cache
+  run _run_full_diff
+  [ "$status" -eq 0 ]
+  [ "$(_curl_calls)" -eq 2 ]
+}
+
+@test "full-diff: both cached PASS: no call, exit 0" {
+  touch "${MOCK_DIR}/has-openai-key"
+  run _run_full_diff
+  [ "$(_curl_calls)" -eq 1 ]
+  run _run_full_diff
+  [ "$status" -eq 0 ]
+  [ "$(_curl_calls)" -eq 1 ]
+  grep -qF 'openai: cached PASS' "${EXPECTED_LOG}"
+}
+
+@test "full-diff: outages and setup faults are never cached" {
+  touch "${MOCK_DIR}/has-openai-key"
+  printf '500' >"${MOCK_DIR}/http-code"
+  jq -n '{error:{message:"server exploded",code:null}}' >"${MOCK_DIR}/resp.json"
+  run _run_full_diff
+  [ "$status" -eq 0 ]
+  ! ls "${TMPDIR_TEST}"/.git/claude-review-cache/openai-full-diff-* 2>/dev/null || false
+  printf '401' >"${MOCK_DIR}/http-code"
+  run _run_full_diff
+  [ "$status" -eq 1 ]
+  ! ls "${TMPDIR_TEST}"/.git/claude-review-cache/openai-full-diff-* 2>/dev/null || false
+  [ "$(_curl_calls)" -eq 2 ]
+}
+
+# The approved store is under the passwd home (_passwd_home), which no test may write, so this
+# checks the pending record an OpenAI-only block leaves for hook-review-override.sh.
+@test "full-diff: an OpenAI-only block leaves a pending override record that names OpenAI" {
+  touch "${MOCK_DIR}/has-openai-key"
+  cp "${BATS_TEST_DIRNAME}/fixtures/openai-response-blocking.json" "${MOCK_DIR}/resp.json"
+  run _run_full_diff
+  [ "$status" -eq 1 ]
+  code=$(sed -n 's/^override-code: //p' "${EXPECTED_LOG}" | tail -1)
+  [[ "${code}" =~ ^[0-9a-f]{6}$ ]]
+  rec="${FAKE_HOME}/.local/state/claude-review/review-overrides/pending/${code}"
+  [ -f "${rec}" ]
+  grep -qx 'mode=full-diff' "${rec}"
+  grep -qE '^diff_hash=[0-9a-f]{64}$' "${rec}"
+  grep -qF 'openai: FAIL (blocking)' "${rec}"
 }

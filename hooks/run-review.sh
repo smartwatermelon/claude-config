@@ -444,6 +444,13 @@ openai_review_start() {
     _openai_outcome="notrun"
     return 0
   fi
+  # A cached verdict for this exact diff is the answer: re-running must not re-roll a FAIL into a PASS.
+  local cache="${CACHE_DIR}/openai-${REVIEW_MODE}-${DIFF_HASH}" cached=""
+  [[ ! -f "${cache}" ]] || IFS= read -r cached <"${cache}" || true
+  if [[ "${cached}" == "PASS" || "${cached}" == "FAIL" ]]; then
+    _openai_outcome="cached"
+    return 0
+  fi
   _openai_dir=$(mktemp -d 2>/dev/null) || {
     _openai_dir=""
     _openai_outcome="setup"
@@ -477,10 +484,19 @@ _openai_show() {
   { printf '=== %s ===\n' "$1" && strip_structured_blocking "${OPENAI_OUTPUT}"; } >>"${REVIEW_LOG}" 2>/dev/null || true
 }
 
+# openai_review_cached_pass: 0 when this diff needs no OpenAI call (a cached PASS, or the owner is not allowed).
+openai_review_cached_pass() {
+  [[ "${REVIEW_OPENAI_OWNER_ALLOWED}" == "1" ]] || return 0
+  local cache="${CACHE_DIR}/openai-${REVIEW_MODE}-${DIFF_HASH}" cached=""
+  [[ ! -f "${cache}" ]] || IFS= read -r cached <"${cache}" || true
+  [[ "${cached}" == "PASS" ]]
+}
+
 # openai_review_finish: wait, show the review, log one line, set OPENAI_GATE.
 # The caller turns OPENAI_GATE into the exit code. Returns 0.
 openai_review_finish() {
-  local outcome="${_openai_outcome}"
+  local outcome="${_openai_outcome}" word=""
+  local cache="${CACHE_DIR}/openai-${REVIEW_MODE}-${DIFF_HASH}"
   OPENAI_GATE="notrun"
   OPENAI_OUTPUT=""
   if [[ -n "${_openai_pid}" ]]; then
@@ -495,16 +511,44 @@ openai_review_finish() {
   fi
   case "${outcome}" in
     notrun) ;;
-    verdict)
-      _openai_show "OPENAI REVIEW (advisory, non-blocking; ${REVIEW_OPENAI_MODEL})"
-      if output_blocks "${OPENAI_OUTPUT}"; then
-        printf 'openai: FAIL (blocking)\n' >>"${REVIEW_LOG}" 2>/dev/null || true
-      elif grep -qE '^VERDICT: PASS' <<<"${OPENAI_OUTPUT}"; then
-        printf 'openai: PASS\n' >>"${REVIEW_LOG}" 2>/dev/null || true
+    cached)
+      [[ ! -f "${cache}" ]] || IFS= read -r word <"${cache}" || true
+      if [[ "${word}" == "PASS" || "${word}" == "FAIL" ]]; then
+        OPENAI_OUTPUT=$(sed 1d "${cache}" 2>/dev/null) || OPENAI_OUTPUT=""
+        _openai_show "OPENAI REVIEW (${REVIEW_OPENAI_MODEL}, cached)"
+        if [[ "${word}" == "FAIL" ]]; then
+          OPENAI_GATE="block"
+          printf 'openai: cached FAIL (blocking)\n' >>"${REVIEW_LOG}" 2>/dev/null || true
+        else
+          OPENAI_GATE="pass"
+          printf 'openai: cached PASS\n' >>"${REVIEW_LOG}" 2>/dev/null || true
+        fi
       else
-        printf 'openai: FAIL (warnings only)\n' >>"${REVIEW_LOG}" 2>/dev/null || true
+        OPENAI_GATE="incomplete"
+        OPENAI_NOTICE="the cached verdict could not be read"
+        printf 'openai: INCOMPLETE (%s)\n' "${OPENAI_NOTICE}" >>"${REVIEW_LOG}" 2>/dev/null || true
       fi
-      OPENAI_GATE="pass"
+      ;;
+    verdict)
+      # As for the Claude reviewers: a BLOCKING claim it could not verify does not block (#455/#555/#488).
+      downgrade_unverifiable_findings "${OPENAI_OUTPUT}" "${REVIEWED_PATHS:-}" >"${_openai_dir}/text" || true
+      [[ ! -s "${_openai_dir}/text" ]] || OPENAI_OUTPUT=$(<"${_openai_dir}/text")
+      _openai_show "OPENAI REVIEW (${REVIEW_OPENAI_MODEL})"
+      if output_blocks "${OPENAI_OUTPUT}"; then
+        OPENAI_GATE="block"
+        word="FAIL"
+        printf 'openai: FAIL (blocking)\n' >>"${REVIEW_LOG}" 2>/dev/null || true
+      else
+        OPENAI_GATE="pass"
+        word="PASS"
+        if grep -qE '^VERDICT: PASS' <<<"${OPENAI_OUTPUT}"; then
+          printf 'openai: PASS\n' >>"${REVIEW_LOG}" 2>/dev/null || true
+        else
+          printf 'openai: FAIL (warnings only)\n' >>"${REVIEW_LOG}" 2>/dev/null || true
+        fi
+      fi
+      # Line 1 is the gate, the rest is the review to reprint. Outages and setup faults are never cached.
+      { printf '%s\n%s\n' "${word}" "${OPENAI_OUTPUT}" >"${cache}"; } 2>/dev/null || true
       ;;
     setup)
       OPENAI_GATE="setup"
@@ -3866,13 +3910,17 @@ if [[ "${REVIEW_MODE}" == "full-diff" ]]; then
   # Check cache
   if [[ -f "${FULL_DIFF_CACHE}" ]]; then
     CACHED_VERDICT=$(head -1 "${FULL_DIFF_CACHE}")
-    if [[ "${CACHED_VERDICT}" == "PASS" ]]; then
+    if [[ "${CACHED_VERDICT}" == "PASS" ]] && openai_review_cached_pass; then
       log_success "Full-diff review cached: identical diff previously passed"
-      log_info "OpenAI review skipped: cached PASS"
       printf 'full-diff: cached PASS\n' >>"${REVIEW_LOG}" || true
+      if [[ "${REVIEW_OPENAI_OWNER_ALLOWED}" == "1" ]]; then
+        log_info "OpenAI review cached: identical diff previously passed"
+        printf 'openai: cached PASS\n' >>"${REVIEW_LOG}" || true
+      fi
       exit 0
     fi
-    rm -f "${FULL_DIFF_CACHE}"
+    # A Claude PASS alone is not enough: invoke_agent answers from that cache below, and OpenAI still runs.
+    [[ "${CACHED_VERDICT}" == "PASS" ]] || rm -f "${FULL_DIFF_CACHE}"
   fi
 
   # The branch's commit messages, so the reviewer sees the author's stated
@@ -3996,6 +4044,10 @@ ${DIFF}
   fi
 
   case "${OPENAI_GATE}" in
+    block)
+      log_error "OpenAI review found blocking issues"
+      _fd_exit=1
+      ;;
     setup)
       log_error "OpenAI review blocked: ${OPENAI_NOTICE}"
       _fd_exit=1
