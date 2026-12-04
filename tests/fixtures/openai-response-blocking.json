@@ -1,0 +1,16 @@
+{
+  "status": "completed",
+  "usage": { "input_tokens": 128, "output_tokens": 322 },
+  "output": [
+    { "type": "reasoning", "summary": [] },
+    {
+      "type": "message",
+      "content": [
+        {
+          "type": "output_text",
+          "text": "{\"verdict\":\"FAIL\",\"blocking\":true,\"findings\":[{\"severity\":\"BLOCKING\",\"location\":\"foo.sh:2\",\"issue\":\"Unsafe deletion when DIR is empty or unset\",\"details\":\"If DIR is empty, \\\"$DIR\\\"/ becomes /, so this can run rm -rf /.\"}]}"
+        }
+      ]
+    }
+  ]
+}

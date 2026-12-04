@@ -598,3 +598,78 @@ _stage_one_blocking_file() {
   [[ "${evidence}" == *"Rely on the file."* ]]
   ! grep -qx 'VERDICT: PASS (cached)' <<<"${evidence}" || false
 }
+
+# --- OpenAI gates the chunked commit too ------------------------------------
+
+# Stages a.sh b.sh c.sh (chunked band), sets an allowed origin, and mocks
+# security (the OpenAI key only) and curl (counts calls, saves the body,
+# answers with $1 as the model's JSON text).
+_openai_chunked_setup() {
+  _write_file "a.sh" 20
+  _write_file "b.sh" 20
+  _write_file "c.sh" 20
+  git -C "${TMPDIR_TEST}" add a.sh b.sh c.sh
+  git -C "${TMPDIR_TEST}" remote add origin git@github.com:smartwatermelon/test-repo.git
+  cat >"${MOCK_DIR}/security" <<'MOCK'
+#!/usr/bin/env bash
+[[ "$*" == *"-s openai-reviewer-api-key"* ]] && { printf 'sk-proj-TESTKEY_openai-123\n'; exit 0; }
+exit 44
+MOCK
+  cat >"${MOCK_DIR}/curl" <<'MOCK'
+#!/usr/bin/env bash
+echo x >>"${MOCK_DIR}/curl-calls"
+cat >/dev/null
+out=""; prev=""
+for a in "$@"; do
+  [[ "${prev}" == "-o" ]] && out="$a"
+  [[ "${prev}" == "--data-binary" ]] && cp "${a#@}" "${MOCK_DIR}/body-seen.json"
+  prev="$a"
+done
+cp "${MOCK_DIR}/resp.json" "${out}"
+printf '200'
+MOCK
+  chmod +x "${MOCK_DIR}/security" "${MOCK_DIR}/curl"
+  jq -n --arg t "$1" \
+    '{status:"completed",usage:{input_tokens:1,output_tokens:1},output:[{type:"message",content:[{type:"output_text",text:$t}]}]}' \
+    >"${MOCK_DIR}/resp.json"
+}
+
+# Like _run_review, with the OpenAI mocks and no real Keychain or network.
+_run_review_openai() {
+  local diff
+  diff=$(git -C "${TMPDIR_TEST}" diff --cached)
+  (
+    cd "${TMPDIR_TEST}" || return 1
+    printf '%s\n' "${diff}" \
+      | env -u REVIEW_OPENAI_DISABLE -u ANTHROPIC_API_KEY -u REVIEW_STATE_DIR \
+        HOME="${FAKE_HOME}" REVIEW_LOG="${EXPECTED_LOG}" CLAUDE_CLI="${CLAUDE_CLI}" \
+        REVIEW_SECURITY_BIN="${MOCK_DIR}/security" REVIEW_OPENAI_CURL_BIN="${MOCK_DIR}/curl" \
+        REVIEW_OPENAI_API_BASE=http://mock.invalid REVIEW_API_USAGE_LOG="${MOCK_DIR}/ledger.jsonl" \
+        GIT_CONFIG_GLOBAL=/dev/null bash "${SCRIPT}"
+  )
+}
+
+@test "OpenAI: one call for the whole chunked diff; its BLOCKING finding fails the commit" {
+  # Not a security finding, at a path inside the diff: nothing may downgrade it.
+  _openai_chunked_setup '{"verdict":"FAIL","blocking":true,"findings":[{"severity":"BLOCKING","location":"b.sh:3","issue":"OPENAI-CHUNKED wrong line printed","details":"d"}]}'
+  run _run_review_openai
+  [ "$status" -eq 1 ]
+  grep -q 'chunked review' "${EXPECTED_LOG}"
+  [ "$(wc -l <"${MOCK_DIR}/curl-calls")" -eq 1 ]
+  # The whole diff, not one file.
+  jq -e '(.input | contains("a.sh")) and (.input | contains("c.sh"))' "${MOCK_DIR}/body-seen.json"
+  [[ "$output" == *"OPENAI-CHUNKED wrong line printed"* ]]
+  [[ "$output" == *"OpenAI review found blocking issues - commit rejected"* ]]
+  [[ "$output" != *"Chunked review passed"* ]]
+  grep -qF 'openai: FAIL (blocking)' "${EXPECTED_LOG}"
+}
+
+@test "OpenAI: a chunked BLOCKING finding at a path outside the diff is downgraded" {
+  _openai_chunked_setup '{"verdict":"FAIL","blocking":true,"findings":[{"severity":"BLOCKING","location":"lib/elsewhere.sh:9","issue":"OPENAI-CHUNKED caller passes the wrong count","details":"d"}]}'
+  run _run_review_openai
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Chunked review passed"* ]]
+  # Every finding was downgraded, so the rewritten verdict is PASS.
+  grep -qF 'downgraded: LOCATION names no file in the reviewed diff (#488): lib/elsewhere.sh:9' "${EXPECTED_LOG}"
+  grep -qx 'openai: PASS' "${EXPECTED_LOG}"
+}
