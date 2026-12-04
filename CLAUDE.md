@@ -92,6 +92,8 @@ Use specialized agents proactively (table in `REFERENCE.md`). When an agent's ta
 
 Every behavior change gets test updates. Coverage must not decrease without justification. Before every commit, run the tests scoped to the changed files, and fix failures before proceeding. A test is in scope when its name or header names the changed file/function, or it lives in the same directory/module. A change to a shared file (a common lib, a hook every module sources) widens the scope. If unsure, run the changed directory's tests and let CI run the full suite. Never run the full suite locally.
 
+**No test run an agent starts takes more than about 30 seconds.** While iterating, run only the cases you changed (`bats -f '<name>'`). Run a whole test file only when it finishes in under 30 seconds; otherwise name it in your report and let CI run it. Every agent brief that asks for tests carries this rule. **Why:** subagents ran whole bats files of 1-3 minutes each, five times per task (2026-12-04); the rule lived only in one session's memory.
+
 **Destructive code** deletes, moves, overwrites, truncates, kills, or changes system state (`launchctl`, `tmutil`, `diskutil`, `defaults write`). If unsure, it is destructive.
 
 1. Inject every destructive command (a `*_BIN` variable or wrapper), `rm`, `mv` and `find -delete` included. Tests stub all of them. A test that can reach a real destructive command through any input must not run on a host.
