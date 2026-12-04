@@ -54,6 +54,7 @@ unset CDPATH
 #                             (default: 5). See check_attempt_limit (#646).
 #   review.maxTimeoutAttempts - Same, for timeout-only blocks (default: 3)
 #   review.openai{Model,Timeout,MaxOutputTokens} - OpenAI pass; timeout and token cap have floors
+#   review.openaiCommitTimeout - OpenAI wait at commit time (default: 180, floor: 120)
 #   (see docs/INFRASTRUCTURE.md)
 #
 # EXAMPLES:
@@ -235,7 +236,14 @@ REVIEW_OPENAI_API_BASE="${REVIEW_OPENAI_API_BASE:-https://api.openai.com}"
 # gpt-5.5: newest non-pro, non-mini model the key listed (2026-11-16). Pro costs far more.
 REVIEW_OPENAI_MODEL=$(git config --get review.openaiModel 2>/dev/null || echo "gpt-5.5")
 # Floors, not defaults, for small values: an outage passes, so a tiny timeout or cap must not force one.
-REVIEW_OPENAI_TIMEOUT=$(git config --get --type=int review.openaiTimeout 2>/dev/null || echo "300")
+# Commit mode has its own, shorter wait: the Claude reviewers run in parallel and take 60-120 s.
+if [[ "${REVIEW_MODE}" == "commit" ]]; then
+  REVIEW_OPENAI_TIMEOUT_KEY="review.openaiCommitTimeout"
+  REVIEW_OPENAI_TIMEOUT=$(git config --get --type=int review.openaiCommitTimeout 2>/dev/null || echo "180")
+else
+  REVIEW_OPENAI_TIMEOUT_KEY="review.openaiTimeout"
+  REVIEW_OPENAI_TIMEOUT=$(git config --get --type=int review.openaiTimeout 2>/dev/null || echo "300")
+fi
 [[ "${REVIEW_OPENAI_TIMEOUT}" -ge 120 ]] || REVIEW_OPENAI_TIMEOUT=120
 # Reasoning tokens count toward this cap too.
 REVIEW_OPENAI_MAX_OUTPUT_TOKENS=$(git config --get --type=int review.openaiMaxOutputTokens 2>/dev/null || echo "16000")
@@ -281,6 +289,8 @@ _openai_outcome=""
 OPENAI_GATE="notrun"
 OPENAI_OUTPUT=""
 OPENAI_NOTICE=""
+# Set by openai_review_finish: OpenAI's FIX_NOW entries (read_fix_now format), for the commit-time FIX_NOW block.
+OPENAI_FIX_NOW=""
 
 # Printed on every keyed run; reviewers use no connectors. Dropped by exact match, other stderr kept.
 _REVIEW_KEY_STDERR_NOISE='claude.ai connectors are disabled because ANTHROPIC_API_KEY'
@@ -376,7 +386,7 @@ openai_review_run() {
   # Order: transport, HTTP class, .error, status, text. Status is checked first,
   # so a truncated answer is never read as a verdict.
   if ((rc == 28)); then
-    _openai_set_outcome "${dir}" outage "no answer within ${REVIEW_OPENAI_TIMEOUT}s (git config review.openaiTimeout)"
+    _openai_set_outcome "${dir}" outage "no answer within ${REVIEW_OPENAI_TIMEOUT}s (git config ${REVIEW_OPENAI_TIMEOUT_KEY})"
     return 0
   fi
   if ((rc != 0)); then
@@ -499,6 +509,7 @@ openai_review_finish() {
   local cache="${CACHE_DIR}/openai-${REVIEW_MODE}-${DIFF_HASH}"
   OPENAI_GATE="notrun"
   OPENAI_OUTPUT=""
+  OPENAI_FIX_NOW=""
   if [[ -n "${_openai_pid}" ]]; then
     wait "${_openai_pid}" 2>/dev/null || true
     _openai_pid=""
@@ -561,6 +572,10 @@ openai_review_finish() {
       printf 'openai: INCOMPLETE (%s)\n' "${OPENAI_NOTICE}" >>"${REVIEW_LOG}" 2>/dev/null || true
       ;;
   esac
+  # What read_fix_now returns, inlined: a function called inside $(...) runs without set -e (SC2311).
+  if [[ "${OPENAI_GATE}" == "pass" || "${OPENAI_GATE}" == "block" ]]; then
+    OPENAI_FIX_NOW=$(grep -E "^${FIX_NOW_MARKER} " <<<"${OPENAI_OUTPUT}" | sed -E "s/^${FIX_NOW_MARKER} //") || OPENAI_FIX_NOW=""
+  fi
   _openai_cleanup
   return 0
 }
@@ -2791,6 +2806,77 @@ _adversarial_reviewer_installed() {
   grep -q . < <(find -L "${HOME}/.claude/plugins/marketplaces" -name "adversarial-reviewer.md" -type f 2>/dev/null)
 }
 
+# Commit prompt minus PRIOR_ROUND_SECTION (OpenAI's cold prompt), for both commit paths.
+build_commit_review_prompt() {
+  local _cf _cf_header
+  # Each changed file's stated scope from its header, which the diff hunk may not show (dev-env#35).
+  FILE_CONTEXT_SECTION=""
+  if [[ -n "${CHANGED_FILES}" ]]; then
+    while IFS= read -r _cf; do
+      [[ -z "${_cf}" ]] && continue
+      _cf_header=$(extract_file_header_context "${_cf}")
+      [[ -n "${_cf_header}" ]] || continue
+      FILE_CONTEXT_SECTION="${FILE_CONTEXT_SECTION}--- ${_cf} ---
+${_cf_header}
+
+"
+    done <<<"${CHANGED_FILES}"
+    if [[ -n "${FILE_CONTEXT_SECTION}" ]]; then
+      FILE_CONTEXT_SECTION="FILE HEADER CONTEXT (stated scope/intent from each changed file's leading comments — weigh findings against this before flagging out-of-scope concerns):
+${FILE_CONTEXT_SECTION}---
+
+"
+    fi
+  fi
+
+  # The developer's commit message (when available), so the reviewer sees
+  # intent before code. Omitted entirely when no message is available.
+  COMMIT_MSG=$(_read_commit_message)
+  if [[ -n "${COMMIT_MSG}" ]]; then
+    COMMIT_MSG_SECTION="DEVELOPER INTENT (commit message):
+${COMMIT_MSG}
+---
+
+"
+  else
+    COMMIT_MSG_SECTION=""
+  fi
+
+  OPENAI_COMMIT_PROMPT="${FILE_CONTEXT_SECTION}${COMMIT_MSG_SECTION}You are performing a pre-commit code review. Analyze the diff below and identify issues BEFORE code is committed.
+
+IMPORTANT: You are being invoked as a focused analysis tool with --no-session-persistence.
+Do NOT output Protocol 0 environment check or any preamble.
+Begin your response directly with the verdict in the specified format below.
+
+Focus on:
+1. Correctness: Logic errors, null handling, race conditions
+2. Security: Hardcoded secrets, injection vulnerabilities, auth issues
+3. Error Handling: Silent failures, missing error cases
+4. Completeness: Edge cases, incomplete implementations
+5. Comments: limited to what isn't obvious from the code — flag comments that only restate what the code already says. Report these as SEVERITY: FIX_NOW, never as BLOCKING.
+
+${REVIEW_SEVERITY_RULES}
+
+CRITICAL: Respond with this exact format:
+
+VERDICT: [PASS or FAIL]
+
+[If FAIL, list each issue:]
+ISSUE: [one-line description]
+SEVERITY: [BLOCKING, FIX_NOW, or WARNING]
+LOCATION: [file:line]
+DETAILS: [explanation and fix]
+
+[If PASS:]
+No blocking issues found.
+
+Review this diff:
+
+\`\`\`diff
+${DIFF}
+\`\`\`"
+}
+
 perform_chunked_review() {
   local total_lines="$1"
 
@@ -2860,6 +2946,10 @@ ${commit_msg}
   else
     commit_msg_section=""
   fi
+
+  # OpenAI: ONE call over the whole diff, on the cold commit prompt, gated before the pass exit below.
+  build_commit_review_prompt
+  openai_review_start "${OPENAI_COMMIT_PROMPT}"
 
   # adversarial-reviewer: ONE pass over the whole diff, in parallel with the
   # per-file code-reviewer passes. Issue #558: this path used to call only
@@ -3083,13 +3173,13 @@ $(strip_structured_blocking "${_rout}")"
   # Same normalisation, downgrade and gate as the whole-diff path, so the
   # two paths reach the same decision on the same output.
   local adv_verdict="N/A" adv_status="" adv_output="" adv_display="" _adv_paths=""
+  # Whole-diff paths for adversarial and OpenAI; the caller exits before setting REVIEWED_PATHS.
+  _adv_paths=$(reviewed_paths_for "${files}" "${DIFF}")
+  REVIEWED_PATHS="${_adv_paths}"
   if [[ "${adv_available}" == true ]]; then
     adv_output=$(cat "${adv_out_file}" 2>/dev/null || true)
     [[ -n "${adv_output//[[:space:]]/}" ]] || adv_output="VERDICT: FAIL (agent error: invoke_agent produced no output)"
     adv_output=$(downgrade_version_unfamiliarity_findings "${adv_output}")
-    # This reviewer saw the whole diff. REVIEWED_PATHS is not set yet on the
-    # chunked path (the caller exits before it is built), so build it here.
-    _adv_paths=$(reviewed_paths_for "${files}" "${DIFF}")
     adv_output=$(downgrade_unverifiable_findings "${adv_output}" "${_adv_paths}")
     adv_display=$(strip_structured_blocking "${adv_output}")
     adv_verdict=$(parse_verdict "${adv_output}")
@@ -3295,6 +3385,11 @@ arbiter: ${_averdict} (${_afile})${_atimeout}
     fi
   } >>"${REVIEW_LOG}" || true
 
+  # Before every return below, so OpenAI's findings print even when a Claude reviewer blocks.
+  openai_review_finish || true
+  # This path prints no Claude FIX_NOW block; OpenAI's FIX_NOW findings are shown here, never blocking.
+  emit_fix_now_entries "${OPENAI_FIX_NOW}" || true
+
   if [[ "${overall_verdict}" == "FAIL" ]]; then
     log_error "Chunked review found ${blocking_count} blocking issues in reviewed files"
     echo "" >&2
@@ -3340,7 +3435,15 @@ arbiter: ${_averdict} (${_afile})${_atimeout}
     log_error "Chunked review reviewed 0/${file_count} files - cannot verify diff is safe"
     echo "   Review manually: git diff --cached | claude --agent code-reviewer -p --tools \"\"" >&2
     return 1
+  elif [[ "${OPENAI_GATE}" == "block" ]]; then
+    log_error "OpenAI review found blocking issues - commit rejected"
+    return 1
+  elif [[ "${OPENAI_GATE}" == "setup" ]]; then
+    log_error "OpenAI review blocked: ${OPENAI_NOTICE}"
+    return 1
   else
+    [[ "${OPENAI_GATE}" != "incomplete" ]] \
+      || log_warn "OpenAI review INCOMPLETE (${OPENAI_NOTICE}) - OpenAI did NOT review this commit"
     case "${adv_status}" in
       "")
         log_warn "adversarial-reviewer did NOT run on this commit (agent not installed)"
@@ -3680,7 +3783,8 @@ CACHE_FILE="${CACHE_DIR}/${DIFF_HASH}"
 
 if [[ -f "${CACHE_FILE}" ]]; then
   CACHED_VERDICT=$(head -1 "${CACHE_FILE}")
-  if [[ "${CACHED_VERDICT}" == "PASS" ]]; then
+  # OpenAI must have a cached PASS too, or an identical diff would skip its gate.
+  if [[ "${CACHED_VERDICT}" == "PASS" ]] && openai_review_cached_pass; then
     log_success "Review cached: identical diff previously passed"
     printf 'skipped: cached PASS\n' >>"${REVIEW_LOG}" || true
     exit 0
@@ -4381,31 +4485,8 @@ else
 fi
 unset _prior_round_feedback_present
 
-# Build structured prompt for agents
-# Use string concatenation - safe variable expansion without command execution
-#
-# File-header context: give the reviewer each changed file's stated scope
-# (e.g. "macOS-only, not intended for Linux/CI") even when that line isn't
-# part of the diff hunk itself. Diff-only prompts can't see this — dev-env#35.
-FILE_CONTEXT_SECTION=""
-if [[ -n "${CHANGED_FILES}" ]]; then
-  while IFS= read -r _cf; do
-    [[ -z "${_cf}" ]] && continue
-    _cf_header=$(extract_file_header_context "${_cf}")
-    [[ -n "${_cf_header}" ]] || continue
-    FILE_CONTEXT_SECTION="${FILE_CONTEXT_SECTION}--- ${_cf} ---
-${_cf_header}
-
-"
-  done <<<"${CHANGED_FILES}"
-  if [[ -n "${FILE_CONTEXT_SECTION}" ]]; then
-    FILE_CONTEXT_SECTION="FILE HEADER CONTEXT (stated scope/intent from each changed file's leading comments — weigh findings against this before flagging out-of-scope concerns):
-${FILE_CONTEXT_SECTION}---
-
-"
-  fi
-fi
-unset _cf _cf_header
+# Build structured prompt for agents (FILE_CONTEXT_SECTION, COMMIT_MSG_SECTION, OPENAI_COMMIT_PROMPT).
+build_commit_review_prompt
 
 # Inject prior-round feedback from a failed review attempt on this branch/file-set.
 # Each --no-session-persistence invocation starts from zero, so a FAILed round's
@@ -4429,53 +4510,7 @@ ${_prior_feedback}
 fi
 unset _prior_feedback
 
-# Inject the developer's commit message (when available) so the reviewer sees
-# intent before code. Same pattern as the chunked path; section is omitted
-# entirely when no message is available.
-COMMIT_MSG=$(_read_commit_message)
-if [[ -n "${COMMIT_MSG}" ]]; then
-  COMMIT_MSG_SECTION="DEVELOPER INTENT (commit message):
-${COMMIT_MSG}
----
-
-"
-else
-  COMMIT_MSG_SECTION=""
-fi
-
-AGENT_PROMPT="${PRIOR_ROUND_SECTION}${FILE_CONTEXT_SECTION}${COMMIT_MSG_SECTION}You are performing a pre-commit code review. Analyze the diff below and identify issues BEFORE code is committed.
-
-IMPORTANT: You are being invoked as a focused analysis tool with --no-session-persistence.
-Do NOT output Protocol 0 environment check or any preamble.
-Begin your response directly with the verdict in the specified format below.
-
-Focus on:
-1. Correctness: Logic errors, null handling, race conditions
-2. Security: Hardcoded secrets, injection vulnerabilities, auth issues
-3. Error Handling: Silent failures, missing error cases
-4. Completeness: Edge cases, incomplete implementations
-5. Comments: limited to what isn't obvious from the code — flag comments that only restate what the code already says. Report these as SEVERITY: FIX_NOW, never as BLOCKING.
-
-${REVIEW_SEVERITY_RULES}
-
-CRITICAL: Respond with this exact format:
-
-VERDICT: [PASS or FAIL]
-
-[If FAIL, list each issue:]
-ISSUE: [one-line description]
-SEVERITY: [BLOCKING, FIX_NOW, or WARNING]
-LOCATION: [file:line]
-DETAILS: [explanation and fix]
-
-[If PASS:]
-No blocking issues found.
-
-Review this diff:
-
-\`\`\`diff
-${DIFF}
-\`\`\`"
+AGENT_PROMPT="${PRIOR_ROUND_SECTION}${OPENAI_COMMIT_PROMPT}"
 
 # Announce log path BEFORE any agent runs — this line IS visible in Claude Code's
 # Bash tool even when subsequent output is swallowed by the nested claude process.
@@ -4505,6 +4540,9 @@ if ! _adversarial_reviewer_installed; then
   log_warn "adversarial-reviewer agent not found - skipping (see ~/.claude/docs/CUSTOM_AGENTS.md for setup)"
   ADVERSARIAL_AVAILABLE=false
 fi
+
+# OpenAI, in parallel, cold prompt. No arbiter, no round history; gated after the Claude gates.
+openai_review_start "${OPENAI_COMMIT_PROMPT}"
 
 if [[ "${ADVERSARIAL_AVAILABLE}" == true ]]; then
   _cr_out=$(mktemp)
@@ -4568,6 +4606,8 @@ if [[ "${CODE_REVIEWER_VERDICT}" == "PASS" ]]; then
 elif [[ "${CODE_REVIEWER_VERDICT}" == "FAIL" || "${CODE_REVIEWER_VERDICT}" == "REVISE" ]]; then
   CODE_REVIEWER_VERDICT="FAIL" # normalize REVISE -> FAIL for downstream contract
 else
+  # Shown before this early exit, so one rework round can fix OpenAI's findings too.
+  openai_review_finish || true
   log_error "Could not parse code-reviewer verdict"
   describe_unparseable_verdict "${CODE_REVIEWER_OUTPUT}"
   log_error "BLOCKING: Cannot verify review result"
@@ -4586,6 +4626,7 @@ if [[ "${ADVERSARIAL_AVAILABLE}" == true ]]; then
   elif [[ "${ADVERSARIAL_VERDICT}" == "FAIL" || "${ADVERSARIAL_VERDICT}" == "REVISE" ]]; then
     ADVERSARIAL_VERDICT="FAIL" # normalize REVISE -> FAIL for downstream contract
   else
+    openai_review_finish || true
     log_error "Could not parse adversarial-reviewer verdict"
     describe_unparseable_verdict "${ADVERSARIAL_OUTPUT}"
     log_error "BLOCKING: Cannot verify adversarial review result"
@@ -4641,6 +4682,9 @@ if [[ -n "${ADVERSARIAL_OUTPUT}" ]]; then
   { printf '=== ADVERSARIAL REVIEWER ===\n%s\n' "${ADVERSARIAL_DISPLAY}"; } >>"${REVIEW_LOG}" || true
 fi
 
+# Before any verdict exit below, so OpenAI's findings print even when a Claude reviewer blocks first.
+openai_review_finish || true
+
 # --- FIX_NOW (claude-config#443 phase 2, design item 2) ---
 #
 # Commit stage ONLY. This is the cheapest moment to apply a mechanical fix, and
@@ -4648,12 +4692,12 @@ fi
 # not touch the exit status below, and there is no filing call anywhere on this
 # path - a FIX_NOW finding never becomes a GitHub issue by any route.
 #
-# Both reviewers' entries are pooled, then capped as one list, so the cap is a
-# per-commit budget rather than a per-reviewer one.
+# All entries, OpenAI's too, are pooled and capped as one per-commit list.
 _FIX_NOW_ENTRIES=$(
   {
     read_fix_now "${CODE_REVIEWER_OUTPUT}"
     [[ -z "${ADVERSARIAL_OUTPUT}" ]] || read_fix_now "${ADVERSARIAL_OUTPUT}"
+    [[ -z "${OPENAI_FIX_NOW}" ]] || printf '%s\n' "${OPENAI_FIX_NOW}"
   } | grep -v '^$' || true
 )
 emit_fix_now_entries "${_FIX_NOW_ENTRIES}" || true
@@ -4817,6 +4861,22 @@ if [[ "${CODE_REVIEWER_INCOMPLETE}" == true ]]; then
   REVIEW_BLOCK_TRANSIENT=true
   exit 1
 fi
+
+# Every Claude gate passed; now OpenAI's. No arbiter: a disputed OpenAI block goes to the human (override code).
+case "${OPENAI_GATE}" in
+  block)
+    log_error "OpenAI review found blocking issues - commit rejected"
+    exit 1
+    ;;
+  setup)
+    log_error "OpenAI review blocked: ${OPENAI_NOTICE}"
+    exit 1
+    ;;
+  incomplete)
+    log_warn "OpenAI review INCOMPLETE (${OPENAI_NOTICE}) - OpenAI did NOT review this commit"
+    ;;
+  *) ;;
+esac
 
 # Nothing blocked. Say "passed" only for a reviewer that actually reviewed the
 # commit (#590). The adversarial wording matches the chunked path's
