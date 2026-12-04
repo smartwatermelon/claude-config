@@ -174,6 +174,7 @@ progress (dev-env#35):
    A commit override does not carry to the pre-push review. That review
    is a different mode and diff, so it prints its own code if it blocks.
    Codebase mode gets no codes.
+   The OpenAI review is a blocking reviewer too; a dispute about its finding goes to Andrew as `override <code>`, with no Claude arbiter.
    - What it promises: this exact diff, in this mode, within 30 minutes
      of the approval. One use is best effort: a used marker claimed with
      a noclobber write, so of two concurrent runs only one passes. A
