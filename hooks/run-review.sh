@@ -53,7 +53,7 @@ unset CDPATH
 #                             branch before the hook refuses to review again
 #                             (default: 5). See check_attempt_limit (#646).
 #   review.maxTimeoutAttempts - Same, for timeout-only blocks (default: 3)
-#   review.openai{Model,Timeout,MaxOutputTokens,MaxDiffBytes} - advisory OpenAI pass, full-diff only
+#   review.openai{Model,Timeout,MaxOutputTokens} - OpenAI pass; timeout and token cap have floors
 #   (see docs/INFRASTRUCTURE.md)
 #
 # EXAMPLES:
@@ -228,19 +228,20 @@ if [[ "${REVIEW_API_KEY_DISABLE:-}" != "1" ]]; then
   [[ "${REVIEW_API_KEY}" =~ ^sk-ant-[A-Za-z0-9_-]+$ ]] || REVIEW_API_KEY=""
 fi
 
-# --- OpenAI advisory reviewer, full-diff only: never blocks. Not Codex: credit-grant orgs can't use it.
+# --- OpenAI reviewer: a setup fault blocks, an outage warns. Not Codex: credit-grant orgs can't use it.
 REVIEW_OPENAI_KEY_SERVICE="${REVIEW_OPENAI_KEY_SERVICE:-openai-reviewer-api-key}"
 REVIEW_OPENAI_CURL_BIN="${REVIEW_OPENAI_CURL_BIN:-curl}"
 REVIEW_OPENAI_API_BASE="${REVIEW_OPENAI_API_BASE:-https://api.openai.com}"
 # gpt-5.5: newest non-pro, non-mini model the key listed (2026-11-16). Pro costs far more.
 REVIEW_OPENAI_MODEL=$(git config --get review.openaiModel 2>/dev/null || echo "gpt-5.5")
+# Floors, not defaults, for small values: an outage passes, so a tiny timeout or cap must not force one.
 REVIEW_OPENAI_TIMEOUT=$(git config --get --type=int review.openaiTimeout 2>/dev/null || echo "300")
-[[ "${REVIEW_OPENAI_TIMEOUT}" -ge 1 ]] || REVIEW_OPENAI_TIMEOUT=300
+[[ "${REVIEW_OPENAI_TIMEOUT}" -ge 120 ]] || REVIEW_OPENAI_TIMEOUT=120
 # Reasoning tokens count toward this cap too.
 REVIEW_OPENAI_MAX_OUTPUT_TOKENS=$(git config --get --type=int review.openaiMaxOutputTokens 2>/dev/null || echo "16000")
-[[ "${REVIEW_OPENAI_MAX_OUTPUT_TOKENS}" -ge 1 ]] || REVIEW_OPENAI_MAX_OUTPUT_TOKENS=16000
-# Larger diffs are skipped, not truncated; 200000 bytes is about 50k input tokens.
-REVIEW_OPENAI_MAX_DIFF_BYTES=$(git config --get --type=int review.openaiMaxDiffBytes 2>/dev/null || echo "200000")
+[[ "${REVIEW_OPENAI_MAX_OUTPUT_TOKENS}" -ge 8000 ]] || REVIEW_OPENAI_MAX_OUTPUT_TOKENS=8000
+# Larger diffs are an outage, not truncated; about 50k input tokens. A constant: git config could shrink it.
+readonly REVIEW_OPENAI_MAX_DIFF_BYTES=200000
 
 # Only GitHub repos with these origin owners go to OpenAI; employer code never does.
 # No env var or git config can add an owner.
@@ -255,11 +256,12 @@ REVIEW_OPENAI_OWNER_ALLOWED=0
 [[ -n "${REVIEW_OPENAI_ORIGIN_OWNER}" && " ${REVIEW_OPENAI_ALLOWED_OWNERS} " == *" ${REVIEW_OPENAI_ORIGIN_OWNER} "* ]] \
   && REVIEW_OPENAI_OWNER_ALLOWED=1
 
-# Read once, and only in full-diff mode for an allowed owner: a commit never touches this Keychain item.
+# Read once, in the two gate modes, for an allowed owner. DISABLE skips the read; openai_review_start blocks on it.
 REVIEW_OPENAI_KEY=""
-# 1 when the item exists but could not be read: the skip notice then names the fix (#846).
+# 1 when the item exists but could not be read: the setup notice then names the fix (#846).
 REVIEW_OPENAI_KEY_UNREADABLE=0
-if [[ "${REVIEW_MODE}" == "full-diff" && "${REVIEW_OPENAI_DISABLE:-}" != "1" && "${REVIEW_OPENAI_OWNER_ALLOWED}" == "1" ]]; then
+if [[ ("${REVIEW_MODE}" == "commit" || "${REVIEW_MODE}" == "full-diff") \
+  && "${REVIEW_OPENAI_DISABLE:-}" != "1" && "${REVIEW_OPENAI_OWNER_ALLOWED}" == "1" ]]; then
   _openai_key_account="${USER:-}"
   [[ -n "${_openai_key_account}" ]] || _openai_key_account=$(id -un 2>/dev/null) || _openai_key_account=""
   _openai_key_rc=0
@@ -273,6 +275,12 @@ if [[ "${REVIEW_MODE}" == "full-diff" && "${REVIEW_OPENAI_DISABLE:-}" != "1" && 
 fi
 _openai_pid=""
 _openai_dir=""
+# Set by openai_review_start when no call runs: notrun, cached or setup (mktemp failed).
+_openai_outcome=""
+# Set by openai_review_finish: the gate (pass|block|setup|incomplete|notrun), the raw text, the one-line reason.
+OPENAI_GATE="notrun"
+OPENAI_OUTPUT=""
+OPENAI_NOTICE=""
 
 # Printed on every keyed run; reviewers use no connectors. Dropped by exact match, other stderr kept.
 _REVIEW_KEY_STDERR_NOISE='claude.ai connectors are disabled because ANTHROPIC_API_KEY'
@@ -303,15 +311,44 @@ _review_emit_stderr() {
   grep -vF "${_REVIEW_KEY_STDERR_NOISE}" "$1" >&2 || true
 }
 
-# openai_review_run <prompt-file> <dir>: one call; writes <dir>/notice or <dir>/text. Always returns 0.
+# _openai_set_outcome <dir> <outcome> [reason]: write the one-line reason (if any), then the outcome word.
+_openai_set_outcome() {
+  local reason="${3:-}"
+  if [[ -n "${reason}" ]]; then
+    reason="${reason//$'\n'/ }"
+    printf '%s\n' "${reason}" >"$1/notice"
+  fi
+  printf '%s\n' "$2" >"$1/outcome"
+}
+
+# jq filter: the message text of a Responses API answer.
+_OPENAI_TEXT_FILTER='[.output[]? | select(.type == "message") | .content[]? | .text // empty] | join("\n")'
+
+# openai_review_render <response-file>: print the normalized review or return 1.
+# Needs the empty .result, or normalize returns the JSON.
+openai_review_render() {
+  local envelope
+  envelope=$(jq -ce "${_OPENAI_TEXT_FILTER}"' | fromjson
+    | select(type == "object" and (.verdict == "PASS" or .verdict == "FAIL")
+        and (.blocking | type) == "boolean" and (.findings | type) == "array")
+    | {type:"result", subtype:"success", is_error:false, result:"", structured_output:.}' <"$1" 2>/dev/null) \
+    || return 1
+  [[ -n "${envelope}" ]] || return 1
+  normalize_agent_response "${envelope}"
+}
+
+# openai_review_run <prompt-file> <dir>: one call. Writes <dir>/outcome
+# (verdict|setup|outage), plus <dir>/text or <dir>/notice. Returns 0.
 openai_review_run() {
-  local prompt_file="$1" dir="$2" body resp code rc=0 err_code err_msg text in_tok out_tok
+  local prompt_file="$1" dir="$2" body resp code rc=0 err_code err_msg text in_tok out_tok status reason
   body="${dir}/body.json"
   resp="${dir}/response.json"
   if ! jq -n --arg model "${REVIEW_OPENAI_MODEL}" --rawfile input "${prompt_file}" \
-    --argjson max "${REVIEW_OPENAI_MAX_OUTPUT_TOKENS}" \
-    '{model:$model, input:$input, max_output_tokens:$max, store:false}' >"${body}" 2>/dev/null; then
-    printf 'OpenAI review skipped: could not build the request body\n' >"${dir}/notice"
+    --argjson max "${REVIEW_OPENAI_MAX_OUTPUT_TOKENS}" --argjson schema "${OPENAI_REVIEW_JSON_SCHEMA}" \
+    '{model:$model, input:$input, max_output_tokens:$max, store:false,
+      text:{format:{type:"json_schema", name:"code_review", strict:true, schema:$schema}}}' \
+    >"${body}" 2>/dev/null; then
+    _openai_set_outcome "${dir}" setup "could not build the request body"
     return 0
   fi
   # The key goes in on stdin (-H @-), never in argv; the body comes from a file.
@@ -336,69 +373,96 @@ openai_review_run() {
         >>"${REVIEW_API_USAGE_LOG}"
   } 2>/dev/null || true
 
+  # Order: transport, HTTP class, .error, status, text. Status is checked first,
+  # so a truncated answer is never read as a verdict.
   if ((rc == 28)); then
-    printf 'OpenAI review skipped: no answer within %ss (git config review.openaiTimeout)\n' \
-      "${REVIEW_OPENAI_TIMEOUT}" >"${dir}/notice"
+    _openai_set_outcome "${dir}" outage "no answer within ${REVIEW_OPENAI_TIMEOUT}s (git config review.openaiTimeout)"
     return 0
   fi
   if ((rc != 0)); then
     local why
     why=$(tr '\n' ' ' <"${dir}/curl.err" 2>/dev/null) || why=""
-    printf 'OpenAI review skipped: curl exit %s: %s\n' "${rc}" "${why:0:300}" >"${dir}/notice"
+    _openai_set_outcome "${dir}" outage "curl exit ${rc}: ${why:0:300}"
     return 0
   fi
   err_code=$(jq -r '.error.code // empty' <"${resp}" 2>/dev/null) || err_code=""
   err_msg=$(jq -r '.error.message // empty' <"${resp}" 2>/dev/null) || err_msg=""
-  if [[ "${code}" == "429" && "${err_code}" == "insufficient_quota" ]]; then
-    printf 'OpenAI credit used up for this month; skipped\n' >"${dir}/notice"
-    return 0
-  fi
-  if [[ "${code}" != 2?? || -n "${err_code}${err_msg}" ]]; then
+  err_msg="${err_msg//$'\n'/ }"
+  if [[ "${code}" != 2?? ]]; then
     err_msg="${err_msg:-no error message}"
-    err_msg="${err_msg//$'\n'/ }"
-    printf 'OpenAI review skipped: HTTP %s: %s\n' "${code}" "${err_msg:0:300}" >"${dir}/notice"
+    case "${code}" in
+      429)
+        if [[ "${err_code}" == "insufficient_quota" ]]; then
+          _openai_set_outcome "${dir}" outage "OpenAI credit used up for this month (HTTP 429 insufficient_quota)"
+        else
+          _openai_set_outcome "${dir}" outage "HTTP ${code}: ${err_msg:0:300}"
+        fi
+        ;;
+      408 | 5??) _openai_set_outcome "${dir}" outage "HTTP ${code}: ${err_msg:0:300}" ;;
+      # Any other code (the rest of 4xx, and anything unexpected) is ours to fix: fail closed.
+      *) _openai_set_outcome "${dir}" setup "HTTP ${code}: ${err_msg:0:300}" ;;
+    esac
     return 0
   fi
-  text=$(jq -r '[.output[]? | select(.type == "message") | .content[]? | .text // empty] | join("\n")' \
-    <"${resp}" 2>/dev/null) || text=""
+  if [[ -n "${err_code}${err_msg}" ]]; then
+    err_msg="${err_msg:-no error message}"
+    _openai_set_outcome "${dir}" setup "HTTP ${code}: ${err_msg:0:300}"
+    return 0
+  fi
+  status=$(jq -r '.status // "unknown"' <"${resp}" 2>/dev/null) || status="unknown"
+  if [[ "${status}" != "completed" ]]; then
+    reason=$(jq -r '.incomplete_details.reason // empty' <"${resp}" 2>/dev/null) || reason=""
+    _openai_set_outcome "${dir}" outage "response status ${status:0:40}${reason:+: ${reason:0:80}}"
+    return 0
+  fi
+  text=$(jq -r "${_OPENAI_TEXT_FILTER}" <"${resp}" 2>/dev/null) || text=""
   if [[ -z "${text//[[:space:]]/}" ]]; then
-    local status
-    status=$(jq -r '.status // "unknown"' <"${resp}" 2>/dev/null) || status="unknown"
-    printf 'OpenAI review skipped: the response had no text (status %s)\n' "${status}" >"${dir}/notice"
+    _openai_set_outcome "${dir}" outage "the response had no text"
     return 0
   fi
-  printf '%s\n' "${text}" >"${dir}/text"
+  # A verdict needs the sentinel line: it is the gate's input, so a render without one is no verdict.
+  if ! openai_review_render "${resp}" >"${dir}/text" \
+    || ! grep -qE "^${STRUCTURED_MARKER} (true|false)$" "${dir}/text"; then
+    : >"${dir}/text"
+    _openai_set_outcome "${dir}" outage "answer was not a structured verdict"
+    return 0
+  fi
+  _openai_set_outcome "${dir}" verdict
   return 0
 }
 
-# openai_review_start <prompt>: start the call in the background, or note why not.
-# Sets _openai_dir (and _openai_pid when a call started).
+# openai_review_start <prompt>: start the call in the background, or say why not.
+# Sets _openai_dir and _openai_pid, or _openai_outcome.
 openai_review_start() {
   local prompt="$1"
   _openai_dir=""
+  _openai_outcome=""
+  OPENAI_NOTICE=""
   if [[ "${REVIEW_OPENAI_OWNER_ALLOWED}" != "1" ]]; then
     # Expected for every repo outside the allowlist, so an info line, not a warning.
     log_info "OpenAI review not run: origin owner '${REVIEW_OPENAI_ORIGIN_OWNER:-unknown}' is not one of: ${REVIEW_OPENAI_ALLOWED_OWNERS}"
+    _openai_outcome="notrun"
     return 0
   fi
   _openai_dir=$(mktemp -d 2>/dev/null) || {
     _openai_dir=""
-    log_warn "OpenAI review skipped: mktemp failed"
+    _openai_outcome="setup"
+    OPENAI_NOTICE="mktemp failed"
     return 0
   }
   if [[ "${REVIEW_OPENAI_DISABLE:-}" == "1" ]]; then
-    printf 'OpenAI review skipped: REVIEW_OPENAI_DISABLE=1\n' >"${_openai_dir}/notice"
+    _openai_set_outcome "${_openai_dir}" setup "REVIEW_OPENAI_DISABLE=1"
   elif [[ -z "${REVIEW_OPENAI_KEY}" && "${REVIEW_OPENAI_KEY_UNREADABLE}" == "1" ]]; then
-    _review_key_unreadable_msg 'OpenAI review skipped: ' "${REVIEW_OPENAI_KEY_SERVICE}" \
-      install-openai-reviewer-api-key.sh '' >"${_openai_dir}/notice"
+    _review_key_unreadable_msg '' "${REVIEW_OPENAI_KEY_SERVICE}" install-openai-reviewer-api-key.sh '' \
+      >"${_openai_dir}/notice"
+    _openai_set_outcome "${_openai_dir}" setup
   elif [[ -z "${REVIEW_OPENAI_KEY}" ]]; then
-    printf 'OpenAI review skipped: no key in Keychain service %s (run scripts/install-openai-reviewer-api-key.sh)\n' \
-      "${REVIEW_OPENAI_KEY_SERVICE}" >"${_openai_dir}/notice"
+    # Names the key, not a vault: the 1Password vault differs between machines.
+    _openai_set_outcome "${_openai_dir}" setup "no key in Keychain service ${REVIEW_OPENAI_KEY_SERVICE}. Install the OpenAI reviewer key (1Password item ORAK, field credential): OPENAI_REVIEWER_KEY_OP_REF='op://<vault>/ORAK/credential' bash ~/.claude/scripts/install-openai-reviewer-api-key.sh"
   elif ! command -v "${REVIEW_OPENAI_CURL_BIN}" >/dev/null 2>&1; then
-    printf 'OpenAI review skipped: %s not found\n' "${REVIEW_OPENAI_CURL_BIN}" >"${_openai_dir}/notice"
+    _openai_set_outcome "${_openai_dir}" setup "${REVIEW_OPENAI_CURL_BIN} not found"
   elif ((${#DIFF} > REVIEW_OPENAI_MAX_DIFF_BYTES)); then
-    printf 'OpenAI review skipped: diff is %s bytes, over review.openaiMaxDiffBytes (%s)\n' \
-      "${#DIFF}" "${REVIEW_OPENAI_MAX_DIFF_BYTES}" >"${_openai_dir}/notice"
+    _openai_set_outcome "${_openai_dir}" outage "diff is ${#DIFF} bytes, over the ${REVIEW_OPENAI_MAX_DIFF_BYTES}-byte cap"
   else
     printf '%s' "${prompt}" >"${_openai_dir}/prompt"
     (openai_review_run "${_openai_dir}/prompt" "${_openai_dir}") </dev/null >/dev/null 2>&1 &
@@ -407,29 +471,52 @@ openai_review_start() {
   return 0
 }
 
-# openai_review_finish: wait for the call, then show the review or the skip line.
+# _openai_show <header>: print OPENAI_OUTPUT without its marker lines, to stderr and the review log.
+_openai_show() {
+  { printf '=== %s ===\n' "$1" && strip_structured_blocking "${OPENAI_OUTPUT}" && echo ""; } >&2
+  { printf '=== %s ===\n' "$1" && strip_structured_blocking "${OPENAI_OUTPUT}"; } >>"${REVIEW_LOG}" 2>/dev/null || true
+}
+
+# openai_review_finish: wait, show the review, log one line, set OPENAI_GATE.
+# The caller turns OPENAI_GATE into the exit code. Returns 0.
 openai_review_finish() {
-  [[ -n "${_openai_dir}" ]] || return 0
+  local outcome="${_openai_outcome}"
+  OPENAI_GATE="notrun"
+  OPENAI_OUTPUT=""
   if [[ -n "${_openai_pid}" ]]; then
     wait "${_openai_pid}" 2>/dev/null || true
     _openai_pid=""
   fi
-  if [[ -s "${_openai_dir}/text" ]]; then
-    {
-      echo "=== OPENAI REVIEW (advisory, non-blocking; ${REVIEW_OPENAI_MODEL}) ==="
-      cat "${_openai_dir}/text"
-      echo ""
-    } >&2
-    { printf '=== OPENAI REVIEW (advisory, %s) ===\n' "${REVIEW_OPENAI_MODEL}"; cat "${_openai_dir}/text"; } \
-      >>"${REVIEW_LOG}" 2>/dev/null || true
-  elif [[ -s "${_openai_dir}/notice" ]]; then
-    local notice
-    IFS= read -r notice <"${_openai_dir}/notice" || true
-    log_warn "${notice}"
-    printf 'openai: %s\n' "${notice}" >>"${REVIEW_LOG}" 2>/dev/null || true
-  else
-    log_warn "OpenAI review skipped: it produced no result"
+  if [[ -n "${_openai_dir}" ]]; then
+    outcome=""
+    [[ ! -s "${_openai_dir}/outcome" ]] || IFS= read -r outcome <"${_openai_dir}/outcome" || true
+    [[ ! -s "${_openai_dir}/notice" ]] || IFS= read -r OPENAI_NOTICE <"${_openai_dir}/notice" || true
+    [[ ! -s "${_openai_dir}/text" ]] || OPENAI_OUTPUT=$(<"${_openai_dir}/text")
   fi
+  case "${outcome}" in
+    notrun) ;;
+    verdict)
+      _openai_show "OPENAI REVIEW (advisory, non-blocking; ${REVIEW_OPENAI_MODEL})"
+      if output_blocks "${OPENAI_OUTPUT}"; then
+        printf 'openai: FAIL (blocking)\n' >>"${REVIEW_LOG}" 2>/dev/null || true
+      elif grep -qE '^VERDICT: PASS' <<<"${OPENAI_OUTPUT}"; then
+        printf 'openai: PASS\n' >>"${REVIEW_LOG}" 2>/dev/null || true
+      else
+        printf 'openai: FAIL (warnings only)\n' >>"${REVIEW_LOG}" 2>/dev/null || true
+      fi
+      OPENAI_GATE="pass"
+      ;;
+    setup)
+      OPENAI_GATE="setup"
+      printf 'openai: BLOCKED (setup: %s)\n' "${OPENAI_NOTICE}" >>"${REVIEW_LOG}" 2>/dev/null || true
+      ;;
+    *)
+      # outage, or no outcome at all (the call died before writing one): OpenAI did not review.
+      OPENAI_GATE="incomplete"
+      [[ "${outcome}" == "outage" && -n "${OPENAI_NOTICE}" ]] || OPENAI_NOTICE="the OpenAI call produced no result"
+      printf 'openai: INCOMPLETE (%s)\n' "${OPENAI_NOTICE}" >>"${REVIEW_LOG}" 2>/dev/null || true
+      ;;
+  esac
   _openai_cleanup
   return 0
 }
@@ -437,7 +524,7 @@ openai_review_finish() {
 # Named files, then rmdir: no recursive delete of a path built at runtime.
 _openai_cleanup() {
   [[ -n "${_openai_dir:-}" && -d "${_openai_dir}" ]] || return 0
-  rm -f "${_openai_dir}"/{prompt,body.json,response.json,curl.err,notice,text} 2>/dev/null || true
+  rm -f "${_openai_dir}"/{prompt,body.json,response.json,curl.err,notice,text,outcome} 2>/dev/null || true
   rmdir "${_openai_dir}" 2>/dev/null || true
   _openai_dir=""
 }
@@ -804,6 +891,9 @@ has_blocking_severity() {
 # Kept on ONE line: --json-schema takes the schema INLINE as a JSON string,
 # not a file path.
 REVIEW_JSON_SCHEMA='{"type":"object","required":["verdict","blocking","findings"],"properties":{"verdict":{"type":"string","enum":["PASS","FAIL"]},"blocking":{"type":"boolean"},"findings":{"type":"array","items":{"type":"object","required":["severity","location","issue"],"properties":{"severity":{"type":"string","enum":["BLOCKING","FIX_NOW","WARNING"]},"location":{"type":"string"},"issue":{"type":"string"},"details":{"type":"string"}}}}}}'
+
+# The same schema in the form OpenAI strict mode accepts: every property required, no extra properties.
+OPENAI_REVIEW_JSON_SCHEMA='{"type":"object","required":["verdict","blocking","findings"],"properties":{"verdict":{"type":"string","enum":["PASS","FAIL"]},"blocking":{"type":"boolean"},"findings":{"type":"array","items":{"type":"object","required":["severity","location","issue","details"],"properties":{"severity":{"type":"string","enum":["BLOCKING","FIX_NOW","WARNING"]},"location":{"type":"string"},"issue":{"type":"string"},"details":{"type":"string"}},"additionalProperties":false}}},"additionalProperties":false}'
 
 # Arbiter ruling (claude-config#799). Only REFUTED with refutation.location and quoted_code clears; CONFIRMED and UNPROVEN block.
 ARBITER_JSON_SCHEMA='{"type":"object","required":["ruling","reason"],"properties":{"ruling":{"type":"string","enum":["REFUTED","CONFIRMED","UNPROVEN"]},"reason":{"type":"string"},"refutation":{"type":"object","required":["location","quoted_code","reason"],"properties":{"location":{"type":"string"},"quoted_code":{"type":"string"},"reason":{"type":"string"}}}}}'
@@ -3445,7 +3535,7 @@ record_override_block() {
     printf '%s\n' "review: no override code: the diff hash is not well formed." >&2
     return 0
   fi
-  _summary=$(grep -E '^(blocked|review|code-reviewer|adversarial-reviewer|arbiter|full-diff|chunked): ' "${REVIEW_LOG}" 2>/dev/null \
+  _summary=$(grep -E '^(blocked|review|code-reviewer|adversarial-reviewer|arbiter|full-diff|chunked|openai): ' "${REVIEW_LOG}" 2>/dev/null \
     | paste -sd ';' - | sed 's/;/; /g') || _summary=""
   _issue=$(grep -m1 -E '^ISSUE:' "${REVIEW_LOG}" 2>/dev/null) || _issue=""
   [[ -z "${_issue}" ]] || _summary="${_summary:+${_summary}; }${_issue}"
@@ -3505,7 +3595,7 @@ _on_review_exit() {
   _ec=$?
   rm -rf "${_chunk_results:-}" 2>/dev/null || true
   rm -f "${_cr_out:-}" "${_ar_out:-}" "${DIFF_TMPFILE:-}" "${_codebase_err:-}" 2>/dev/null || true
-  # An early exit can leave the advisory OpenAI call running; stop it, then wait so its files are closed.
+  # An early exit can leave the OpenAI call running; stop it, then wait so its files are closed.
   if [[ -n "${_openai_pid:-}" ]]; then
     kill "${_openai_pid}" 2>/dev/null || true
     wait "${_openai_pid}" 2>/dev/null || true
@@ -3849,7 +3939,7 @@ Review diff:
 ${DIFF}
 \`\`\`"
 
-  # Parallel; shown before the verdict branches, so it never changes the exit code.
+  # Parallel with the adversarial review; its gate is applied after that reviewer's verdict.
   openai_review_start "${FULL_DIFF_PROMPT}"
 
   FULL_DIFF_OUTPUT=$(invoke_agent "adversarial-reviewer" "${FULL_DIFF_PROMPT}" "${FULL_DIFF_CACHE}" "${ADVERSARIAL_MODEL_ARGS[@]}") || true
@@ -3872,16 +3962,17 @@ ${DIFF}
 
   openai_review_finish || true
 
+  # Each branch sets the adversarial reviewer's exit; the OpenAI gate below can only raise it.
+  _fd_exit=0
   FULL_DIFF_VERDICT=$(parse_verdict "${FULL_DIFF_OUTPUT}")
   if [[ "${FULL_DIFF_VERDICT}" == "PASS" ]]; then
     printf 'full-diff: PASS\n' >>"${REVIEW_LOG}" || true
     log_success "Full-diff review passed"
-    exit 0
   elif [[ "${FULL_DIFF_VERDICT}" == "FAIL" || "${FULL_DIFF_VERDICT}" == "REVISE" ]]; then
     if output_blocks "${FULL_DIFF_OUTPUT}"; then
       printf 'full-diff: FAIL (blocking)\n' >>"${REVIEW_LOG}" || true
       log_error "Full-diff review found blocking cross-file issues"
-      exit 1
+      _fd_exit=1
     elif is_transient_verdict "${FULL_DIFF_OUTPUT}"; then
       # The only reviewer on this path did not run. The push is still let
       # through (transient failures are non-blocking, #444), but it is not a
@@ -3891,11 +3982,9 @@ ${DIFF}
       printf 'full-diff: INCOMPLETE (%s)\n' "${_fd_reason}" >>"${REVIEW_LOG}" || true
       log_warn "Full-diff review INCOMPLETE: adversarial-reviewer did not complete (${_fd_reason}) - this branch was NOT reviewed"
       log_warn "  Push allowed: transient reviewer failures are non-blocking. Re-run: git config review.timeout 300, then push again"
-      exit 0
     else
       printf 'full-diff: FAIL (warnings only)\n' >>"${REVIEW_LOG}" || true
       log_warn "Full-diff review found warnings (non-blocking)"
-      exit 0
     fi
   else
     log_error "Could not parse full-diff review verdict"
@@ -3903,8 +3992,20 @@ ${DIFF}
     log_error "Output was:"
     echo "${FULL_DIFF_DISPLAY}" | head -20 >&2
     printf 'full-diff: FAIL (unparseable)\n' >>"${REVIEW_LOG}" || true
-    exit 1
+    _fd_exit=1
   fi
+
+  case "${OPENAI_GATE}" in
+    setup)
+      log_error "OpenAI review blocked: ${OPENAI_NOTICE}"
+      _fd_exit=1
+      ;;
+    incomplete)
+      log_warn "OpenAI review INCOMPLETE (${OPENAI_NOTICE}) - OpenAI did NOT review this branch"
+      ;;
+    *) ;;
+  esac
+  exit "${_fd_exit}"
 fi
 
 # --- Codebase mode (pre-push whole-codebase review with tool access) ---
