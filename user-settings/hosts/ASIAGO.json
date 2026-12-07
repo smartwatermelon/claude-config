@@ -4,7 +4,16 @@
       "**Host containment (ASIAGO)**: one of Andrew's personal Macs; Claude Code runs in its sandbox; network access is limited to an allowlist, and other hosts need approval per command. Clones live flat at ~/Developer/<repo>"
     ],
     "allow": [
-      "Allowed: ssh dsadmin@romano.local for read-only settings and configuration checks. Writing or saving anything is not allowed."
+      "Allowed: ssh dsadmin@romano.local for read-only settings and configuration checks. Writing or saving anything is not allowed.",
+      "Running any remote command over ssh to the aliases `mimolette-ro` and `tilsit-ro` is always allowed, in the two forms `ssh <alias> <cmd>` and `ssh -o BatchMode=yes -o ConnectTimeout=10 <alias> <cmd>`. Andrew decided this on 2026-12-07. Both aliases log in as `agentro`, a separate read-only account: it cannot write, cannot read credentials, and its only sudo is the read-only gate `sudo -n /usr/local/libexec/agent-ro/gate <verb>`. Reading files, logs, settings and service state that way is the purpose of the account, so it is not sensitive information leakage. Does NOT cover any other host or alias (mimolette.local, tilsit.local, mimolette, tilsit), a `user@` or `-l` override, `-i`, `-F`, `-J`, port forwarding (`-L`, `-R`, `-D`), `ProxyCommand` or `LocalCommand` options, any option placed after the alias, scp, sftp or rsync, or sending local secrets to the remote."
+    ]
+  },
+  "permissions": {
+    "allow": [
+      "Bash(ssh mimolette-ro *)",
+      "Bash(ssh -o BatchMode=yes -o ConnectTimeout=10 mimolette-ro *)",
+      "Bash(ssh tilsit-ro *)",
+      "Bash(ssh -o BatchMode=yes -o ConnectTimeout=10 tilsit-ro *)"
     ]
   },
   "enabledPlugins": {
