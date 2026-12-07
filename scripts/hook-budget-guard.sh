@@ -109,6 +109,8 @@ fi
 BUDGET_SUBAGENT_TOKENS="${BUDGET_SUBAGENT_TOKENS:-10000000}"
 # Session 60M: owner's call 2026-11-30; see CUSTOM_AGENTS.md.
 BUDGET_SESSION_TOKENS="${BUDGET_SESSION_TOKENS:-60000000}"
+# One non-blocking notice at this percent of the ceiling. Fixed by design.
+BUDGET_NOTICE_PCT=90
 
 # Sum cache_read + cache_creation + input + output over a transcript.
 #
@@ -186,16 +188,16 @@ _sum_tokens() {
 
 # Already warned in this segment? Marker is built from parts so source text never matches. Errors answer yes (fail open).
 _notice_marker() {
-  printf '[budget-guard:%s]' 'session-notice'
+  printf '[budget-guard:%s]' "${1:-session-notice}"
 }
 
 _already_warned() {
-  local path="$1" out
+  local path="$1" kind="${2:-session-notice}" out
   [[ -r "${path}" ]] || {
     printf 'yes\n'
     return 0
   }
-  out=$(jq -nr --arg m "$(_notice_marker)" '
+  out=$(jq -nr --arg m "$(_notice_marker "${kind}")" '
     [ inputs? // empty | select(type == "object") ] as $all
     | ( [ $all | to_entries[]
           | select(.value.type? == "system")
@@ -299,8 +301,14 @@ case "${event}" in
       exit 0
     fi
 
-    # Below the ceiling, Stop is silent. The advisory spend line was
-    # removed 2026-12-07 at the owner's request.
+    # One notice per segment at 90% (owner, 2026-12-07); its own marker.
+    # _spent_h and _ceil_h are set above, before the hard-stop branch.
+    if ((spent * 100 >= BUDGET_SESSION_TOKENS * BUDGET_NOTICE_PCT)); then
+      if [[ "$(_already_warned "${transcript}" near-ceiling)" == 'no' ]]; then
+        _msg="Budget notice: main thread at ${_spent_h} of ${_ceil_h} tokens. At ${_ceil_h} the session stops until you compact. $(_notice_marker near-ceiling)"
+        jq -nc --arg m "${_msg}" '{systemMessage: $m}'
+      fi
+    fi
     exit 0
     ;;
 

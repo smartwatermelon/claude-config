@@ -73,8 +73,8 @@ _subagent_input() {
 }
 
 @test "stop: allows when spend is under the ceiling" {
-  _write_transcript "${TMPD}/t.jsonl" 10 1000 # 10,000
-  run env BUDGET_SESSION_TOKENS=11000 \
+  _write_transcript "${TMPD}/t.jsonl" 10 1000 # 10,000, under the 90% notice
+  run env BUDGET_SESSION_TOKENS=20000 \
     bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/t.jsonl")'"
   [ "${status}" -eq 0 ]
   [ -z "${output}" ]
@@ -609,8 +609,8 @@ _run_stop() {
 }
 
 @test "once: under the ceiling stays silent" {
-  _write_transcript "${TMPD}/t.jsonl" 10 1000
-  _run_stop "${TMPD}/t.jsonl" 11000
+  _write_transcript "${TMPD}/t.jsonl" 10 1000 # under the 90% notice too
+  _run_stop "${TMPD}/t.jsonl" 20000
   [ "${status}" -eq 0 ]
   [ -z "${output}" ]
 }
@@ -661,4 +661,89 @@ _run_stop() {
   [ "${status}" -eq 0 ]
   _run_stop "${TMPD}/t.jsonl" 9999
   [ "${status}" -eq 2 ]
+}
+
+# --- Stop: one notice at 90% of the ceiling ----------------------------------
+
+# The hook's 90% notice as the transcript records it: a Stop hook_success
+# attachment whose stdout carries the systemMessage JSON.
+_near_entry() {
+  jq -nc --arg s '{"systemMessage":"x [budget-guard:near-ceiling] y"}' \
+    '{type:"attachment", attachment:{type:"hook_success", hookEvent:"Stop", stdout:$s}}'
+}
+
+@test "near: below 90% of the ceiling is silent" {
+  _write_transcript "${TMPD}/t.jsonl" 10 1000 # 10,000 = 50% of 20,000
+  _run_stop "${TMPD}/t.jsonl" 20000
+  [ "${status}" -eq 0 ]
+  [ -z "${output}" ]
+}
+
+@test "near: just under 90% is silent" {
+  _write_transcript "${TMPD}/t.jsonl" 1 8999 # 89.99% of 10,000
+  _run_stop "${TMPD}/t.jsonl" 10000
+  [ "${status}" -eq 0 ]
+  [ -z "${output}" ]
+}
+
+@test "near: exactly 90% prints one systemMessage and does not block" {
+  _write_transcript "${TMPD}/t.jsonl" 1 9000 # 90.00% of 10,000
+  run env BUDGET_SESSION_TOKENS=10000 \
+    bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/t.jsonl")' 2>/dev/null"
+  [ "${status}" -eq 0 ]
+  [ "$(printf '%s\n' "${output}" | wc -l | tr -d ' ')" -eq 1 ]
+  run jq -r '.systemMessage' <<<"${output}"
+  [[ "${output}" == 'Budget notice: main thread at 0.0M of 0.0M tokens.'* ]]
+  [[ "${output}" == *'the session stops until you compact.'* ]]
+  [[ "${output}" == *'[budget-guard:near-ceiling]'* ]]
+}
+
+@test "near: second Stop in the same segment is silent" {
+  _write_transcript "${TMPD}/t.jsonl" 1 9500
+  _near_entry >>"${TMPD}/t.jsonl"
+  _run_stop "${TMPD}/t.jsonl" 10000
+  [ "${status}" -eq 0 ]
+  [ -z "${output}" ]
+}
+
+@test "near: the hard stop still blocks when the notice was never shown" {
+  _write_transcript "${TMPD}/t.jsonl" 1 20000 # jumps straight past 90%
+  _run_stop "${TMPD}/t.jsonl" 10000
+  [ "${status}" -eq 2 ]
+  [[ "${output}" == *'SESSION BUDGET EXCEEDED'* ]]
+  [[ "${output}" != *'near-ceiling'* ]]
+}
+
+@test "near: the hard stop still blocks after the notice was shown" {
+  _write_transcript "${TMPD}/t.jsonl" 1 20000
+  _near_entry >>"${TMPD}/t.jsonl"
+  _run_stop "${TMPD}/t.jsonl" 10000
+  [ "${status}" -eq 2 ]
+  [[ "${output}" == *'SESSION BUDGET EXCEEDED'* ]]
+}
+
+@test "near: a new segment after compaction can notify again" {
+  _write_transcript "${TMPD}/t.jsonl" 1 9500
+  _near_entry >>"${TMPD}/t.jsonl"
+  _boundary >>"${TMPD}/t.jsonl"
+  jq -nc '{requestId:"after", message:{usage:{cache_read_input_tokens:9200}}}' >>"${TMPD}/t.jsonl"
+  _run_stop "${TMPD}/t.jsonl" 10000
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *'near-ceiling'* ]]
+}
+
+@test "near: the two markers do not interfere" {
+  # A shown hard-stop notice must not suppress the 90% notice, and back.
+  _write_transcript "${TMPD}/t.jsonl" 1 9500
+  _notice_entry >>"${TMPD}/t.jsonl"
+  _run_stop "${TMPD}/t.jsonl" 10000
+  [[ "${output}" == *'near-ceiling'* ]]
+}
+
+@test "near: SubagentStop prints no notice at 95% of its ceiling" {
+  _write_transcript "${TMPD}/a.jsonl" 1 9500
+  run env BUDGET_SUBAGENT_TOKENS=10000 \
+    bash -c "\"${HOOK}\" <<<'$(_subagent_input "${TMPD}/a.jsonl")' 2>&1"
+  [ "${status}" -eq 0 ]
+  [ -z "${output}" ]
 }

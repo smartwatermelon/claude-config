@@ -248,7 +248,8 @@ already use it, with per-call budgets tuned to prompt size.
 ## Session Ceiling (Main Thread)
 
 The Stop hook ceiling is **60M** (`BUDGET_SESSION_TOKENS`), and it blocks once per compaction segment, not on every turn.
-Below the ceiling, Stop prints nothing. The advisory "Session spend" line was removed on 2026-12-07 at the owner's request.
+At 90% of the ceiling, Stop prints one non-blocking notice per compaction segment. Below 90% it prints nothing.
+This replaced a 10M "Session spend" line that printed on every Stop (owner's decision, 2026-12-07).
 Measured 2026-11-02 to 2026-11-30 on one machine: 87 segments, p50 20.6M, p90 35.3M, p95 37.8M, max 52.8M.
 33 segments (38%) passed the old 30M ceiling. A tripped segment had cost about 8 US dollars at list price, excluding cache writes.
 Each further turn adds about 0.28M tokens. The count above 40M is censored by the 30M guard itself.

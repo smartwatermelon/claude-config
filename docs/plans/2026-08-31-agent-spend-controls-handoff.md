@@ -105,11 +105,13 @@ spend strictly dominates as a trigger.
   (1.6M/2.1M/3.1M/3.7M) pass untouched. Verified against the real subagent
   transcripts AND against committed fixtures that reproduce them (see §7), so
   the claim is checkable on a machine that never saw the original session.
-- **Stop, 25M default** (now 60M). Below the ceiling, Stop prints nothing.
-  A 10M advisory `systemMessage` shipped first and was removed on 2026-12-07
-  at the owner's request.
+- **Stop, 25M default** (now 60M). At 90% of the ceiling it prints one
+  non-blocking `systemMessage` per compaction segment. Below 90% it is silent.
+  A 10M advisory that printed on every Stop shipped first. It was replaced on
+  2026-12-07 at the owner's request.
 - Both env-overridable: `BUDGET_SUBAGENT_TOKENS`, `BUDGET_SESSION_TOKENS`.
-  (`BUDGET_SESSION_WARN_TOKENS` went with the warning on 2026-12-07.)
+  (`BUDGET_SESSION_WARN_TOKENS` went with the old warning on 2026-12-07. The
+  90% point is a fixed constant, not a knob.)
 
 Three implementation facts worth not rediscovering:
 
