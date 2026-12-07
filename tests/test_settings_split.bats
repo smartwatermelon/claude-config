@@ -85,3 +85,19 @@ setup() {
   [ "${status}" -eq 0 ]
   [ -z "${output}" ] || { echo "keys in both files: ${output}" >&2; return 1; }
 }
+
+# The agentro aliases (dev-env docs/runbooks/agent-ro.md) are allowed without a
+# prompt. An ssh allow rule may only name a -ro alias as a literal, before its one
+# trailing *: a * before the alias would also match mimolette.local and the rest.
+# OpenSSH reads options placed after the host too (-l, -o HostName=, -i), so each
+# rule needs a "<rule> -*" deny twin in machine-settings.
+@test "every ssh allow rule names a -ro alias and has a deny twin for options after it" {
+  local files=("${PREFS}" "${ROOT}"/user-settings/groups/*.json "${ROOT}"/user-settings/hosts/*.json)
+  run jq -e -s '[.[] | .permissions.allow // [] | .[] | select(startswith("Bash(ssh"))
+    | select(test("^Bash\\(ssh (-o BatchMode=yes -o ConnectTimeout=10 )?(mimolette|tilsit)-ro \\*\\)$") | not)]
+    | length == 0' "${files[@]}"
+  [ "${status}" -eq 0 ] || { echo "an ssh allow rule is not one of the -ro alias forms" >&2; return 1; }
+  run jq -e -n --slurpfile base "${BASE}" '[inputs | .permissions.allow // [] | .[] | select(startswith("Bash(ssh"))
+    | sub(" \\*\\)$"; " -*)") | select(. as $t | $base[0].permissions.deny | index($t) == null)] | length == 0' "${files[@]}"
+  [ "${status}" -eq 0 ] || { echo "${BASE}: an ssh allow rule has no \"-*\" deny twin" >&2; return 1; }
+}

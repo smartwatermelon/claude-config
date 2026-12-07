@@ -51,6 +51,22 @@ Wait for the background push task to complete before retrying.
 - Leave with `ExitWorktree(action="keep")`. Never `remove`: post-merge cleanup
   stays the raw git commands in Protocol 6.
 
+## Read-only ssh to MIMOLETTE and TILSIT
+
+- For read-only work on those Macs, use `ssh mimolette-ro <cmd>` or
+  `ssh tilsit-ro <cmd>`. They log in as `agentro`, which cannot write or read
+  credentials (dev-env `docs/runbooks/agent-ro.md`).
+- On ASIAGO these run with no prompt and no classifier check. Only two forms
+  match: `ssh <alias> <cmd>` and
+  `ssh -o BatchMode=yes -o ConnectTimeout=10 <alias> <cmd>`.
+  Other option sets are not covered: the classifier judges them.
+- Put no option after the alias. A deny rule refuses it, because ssh still
+  reads `-l`, `-i` and `-o` there.
+- Make the whole Bash command one plain foreground ssh call. A local `>`
+  redirect, `$(...)` or `run_in_background` breaks the sandbox exclusion.
+- Never use the owner logins (`mimolette.local`, `tilsit.local`) for
+  read-only work.
+
 ## Repository layout detail (claude-config)
 
 - **Deploy clone** at `~/.local/share/claude-config` is kept on `origin/main`
