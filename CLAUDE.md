@@ -10,7 +10,7 @@ In `~/.claude/docs/`:
 - `CODE-REVIEW.md` — code review standards
 - `REFERENCE.md` — agent table, commands
 - `INFRASTRUCTURE.md` — hooks and enforcement, text gate, deploy
-- `GOTCHAS.md` — situational traps: PATH shims, submodules, EnterWorktree, repo layout detail
+- `GOTCHAS.md` — situational traps: PATH shims, submodules, EnterWorktree, read-only ssh, repo layout detail
 - `PHILOSOPHY.md` — decision frameworks
 - `CUSTOM_AGENTS.md` — custom agent development
 - `INSTALLER-VETTING.md` — checking an untrusted app or installer before Andrew runs it
@@ -237,6 +237,7 @@ A classifier denial is a stop point for Andrew, not a puzzle.
 - Start every design question with "how does the rest of the world do this?" Find prior art before inventing; say why when you depart from it.
 - **Find a local clone by its `origin` URL, not its path.** Clones are flat at `~/Developer/<dir>`, and `<dir>` is not always the repo name (the org `.github` repos are `~/Developer/smartwatermelon.github` and `~/Developer/nightowlstudiollc.github`; `~/Developer/.github` is not a clone). Check `git -C <dir> remote get-url origin` on each entry before cloning, and clone only when none matches; never clone a second copy under a made-up name. Every agent brief that names a clone path states this rule.
 - Text files end with a newline.
+- **Read-only work on MIMOLETTE or TILSIT:** use `ssh mimolette-ro '<cmd>'` or `ssh tilsit-ro '<cmd>'`. It is always allowed: no ask, no Touch ID. Put no ssh option after the alias. Never use `agentro@<host>.local`: the ssh wrapper's host block logs in as the owner. Writes need the owner's login. Details: `GOTCHAS.md`.
 
 ### Repository Layout
 
