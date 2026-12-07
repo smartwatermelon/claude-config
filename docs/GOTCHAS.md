@@ -66,6 +66,8 @@ Wait for the background push task to complete before retrying.
   redirect, `$(...)` or `run_in_background` breaks the sandbox exclusion.
 - Never use the owner logins (`mimolette.local`, `tilsit.local`) for
   read-only work.
+- Never use `agentro@<host>.local`. The ssh wrapper's host block catches the
+  `.local` name and logs in as the owner, so the `agentro` user is ignored.
 
 ## Repository layout detail (claude-config)
 
