@@ -24,7 +24,7 @@
     "converging-issue-backlogs": "off",
     "rex": "off"
   },
-  "model": "opus",
+  "model": "fable",
   "modelSettings": {
     "claude-fable-5": {
       "autoCompactWindow": "auto"
