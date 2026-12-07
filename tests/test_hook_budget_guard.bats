@@ -32,7 +32,7 @@ HOOK="${BATS_TEST_DIRNAME}/../scripts/hook-budget-guard.sh"
 setup() {
   # Hermetic: tests that assert a DEFAULT ceiling must not inherit an override
   # exported by the caller's shell (claude-config#591).
-  unset BUDGET_SUBAGENT_TOKENS BUDGET_SESSION_TOKENS BUDGET_SESSION_WARN_TOKENS
+  unset BUDGET_SUBAGENT_TOKENS BUDGET_SESSION_TOKENS
   TMPD="$(mktemp -d)"
 }
 
@@ -66,7 +66,7 @@ _subagent_input() {
 
 @test "stop: blocks when main-thread spend exceeds the ceiling" {
   _write_transcript "${TMPD}/t.jsonl" 10 1000 # 10,000
-  run env BUDGET_SESSION_TOKENS=9000 BUDGET_SESSION_WARN_TOKENS=99999999 \
+  run env BUDGET_SESSION_TOKENS=9000 \
     bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/t.jsonl")'"
   [ "${status}" -eq 2 ]
   [[ "${output}" == *'SESSION BUDGET EXCEEDED'* ]]
@@ -74,7 +74,7 @@ _subagent_input() {
 
 @test "stop: allows when spend is under the ceiling" {
   _write_transcript "${TMPD}/t.jsonl" 10 1000 # 10,000
-  run env BUDGET_SESSION_TOKENS=11000 BUDGET_SESSION_WARN_TOKENS=99999999 \
+  run env BUDGET_SESSION_TOKENS=11000 \
     bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/t.jsonl")'"
   [ "${status}" -eq 0 ]
   [ -z "${output}" ]
@@ -82,7 +82,7 @@ _subagent_input() {
 
 @test "stop: block message routes to the user and a fresh session" {
   _write_transcript "${TMPD}/t.jsonl" 10 1000
-  run env BUDGET_SESSION_TOKENS=9000 BUDGET_SESSION_WARN_TOKENS=99999999 \
+  run env BUDGET_SESSION_TOKENS=9000 \
     bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/t.jsonl")'"
   # A budget block that reads as "try harder" would deepen the hole it is
   # digging out of. It must route to the human and to a fresh session.
@@ -91,23 +91,15 @@ _subagent_input() {
   [[ "${output}" == *'FRESH session'* ]]
 }
 
-# --- Stop: soft warning ------------------------------------------------------
+# --- Stop: below the ceiling -------------------------------------------------
 
-@test "stop: soft warn emits systemMessage JSON and does NOT block" {
+@test "stop: below the ceiling prints nothing, even past the old warn knob" {
+  # The advisory "Session spend" line was removed on 2026-12-07 (owner's
+  # call: no useful information). BUDGET_SESSION_WARN_TOKENS is set low on
+  # purpose, to prove the old knob no longer produces output.
   _write_transcript "${TMPD}/t.jsonl" 10 1000 # 10,000
   run env BUDGET_SESSION_TOKENS=99999999 BUDGET_SESSION_WARN_TOKENS=5000 \
-    bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/t.jsonl")'"
-  [ "${status}" -eq 0 ]
-  # Must be valid JSON carrying systemMessage, or the harness drops it.
-  run bash -c "env BUDGET_SESSION_TOKENS=99999999 BUDGET_SESSION_WARN_TOKENS=5000 \"${HOOK}\" <<<'$(_stop_input "${TMPD}/t.jsonl")' | jq -r '.systemMessage'"
-  [ "${status}" -eq 0 ]
-  [[ "${output}" == *'Session spend'* ]]
-}
-
-@test "stop: below the warn threshold is completely silent" {
-  _write_transcript "${TMPD}/t.jsonl" 2 1000 # 2,000
-  run env BUDGET_SESSION_TOKENS=99999999 BUDGET_SESSION_WARN_TOKENS=50000 \
-    bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/t.jsonl")'"
+    bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/t.jsonl")' 2>&1"
   [ "${status}" -eq 0 ]
   [ -z "${output}" ]
 }
@@ -169,7 +161,7 @@ _subagent_input() {
 
 @test "release valve: stop_hook_active=true allows Stop even at ceiling 1" {
   _write_transcript "${TMPD}/t.jsonl" 10 1000
-  run env BUDGET_SESSION_TOKENS=1 BUDGET_SESSION_WARN_TOKENS=1 \
+  run env BUDGET_SESSION_TOKENS=1 \
     bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/t.jsonl" true)'"
   [ "${status}" -eq 0 ]
   [ -z "${output}" ]
@@ -197,7 +189,7 @@ _subagent_input() {
       '{requestId:"req-DUP", uuid:$u, message:{usage:{cache_read_input_tokens:1000}}}' \
       >>"${TMPD}/dup.jsonl"
   done
-  run env BUDGET_SESSION_TOKENS=1500 BUDGET_SESSION_WARN_TOKENS=99999999 \
+  run env BUDGET_SESSION_TOKENS=1500 \
     bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/dup.jsonl")'"
   [ "${status}" -eq 0 ]
 }
@@ -212,14 +204,14 @@ _subagent_input() {
       '{requestId:"req-DUP", uuid:$u, message:{usage:{cache_read_input_tokens:1000}}}' \
       >>"${TMPD}/dup.jsonl"
   done
-  run env BUDGET_SESSION_TOKENS=900 BUDGET_SESSION_WARN_TOKENS=99999999 \
+  run env BUDGET_SESSION_TOKENS=900 \
     bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/dup.jsonl")'"
   [ "${status}" -eq 2 ]
 }
 
 @test "dedup: distinct requestIds still sum" {
   _write_transcript "${TMPD}/d.jsonl" 3 1000 # 3 distinct ids -> 3000
-  run env BUDGET_SESSION_TOKENS=2500 BUDGET_SESSION_WARN_TOKENS=99999999 \
+  run env BUDGET_SESSION_TOKENS=2500 \
     bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/d.jsonl")'"
   [ "${status}" -eq 2 ]
 }
@@ -232,7 +224,7 @@ _subagent_input() {
     jq -nc '{uuid:"x1", message:{usage:{cache_read_input_tokens:1000}}}'
     jq -nc '{uuid:"x2", message:{usage:{cache_read_input_tokens:1000}}}'
   } >"${TMPD}/nr.jsonl"
-  run env BUDGET_SESSION_TOKENS=1500 BUDGET_SESSION_WARN_TOKENS=99999999 \
+  run env BUDGET_SESSION_TOKENS=1500 \
     bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/nr.jsonl")'"
   [ "${status}" -eq 2 ]
 }
@@ -244,7 +236,7 @@ _subagent_input() {
   jq -nc '{requestId:"r1", message:{usage:{
       cache_read_input_tokens:250, cache_creation_input_tokens:250,
       input_tokens:250, output_tokens:250}}}' >"${TMPD}/four.jsonl"
-  run env BUDGET_SESSION_TOKENS=900 BUDGET_SESSION_WARN_TOKENS=99999999 \
+  run env BUDGET_SESSION_TOKENS=900 \
     bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/four.jsonl")'"
   [ "${status}" -eq 2 ]
 }
@@ -255,7 +247,7 @@ _subagent_input() {
     jq -nc '{requestId:"r2", message:{role:"user", content:"hi"}}'
     jq -nc '{type:"system", subtype:"info"}'
   } >"${TMPD}/mixed.jsonl"
-  run env BUDGET_SESSION_TOKENS=1500 BUDGET_SESSION_WARN_TOKENS=99999999 \
+  run env BUDGET_SESSION_TOKENS=1500 \
     bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/mixed.jsonl")'"
   [ "${status}" -eq 0 ]
 }
@@ -269,7 +261,7 @@ _subagent_input() {
     >"${TMPD}/tr.jsonl"
   printf 'not json at all\n' >>"${TMPD}/tr.jsonl"
   printf '{"requestId":"r2","message":{"usage":{"cache_read_' >>"${TMPD}/tr.jsonl"
-  run env BUDGET_SESSION_TOKENS=8000 BUDGET_SESSION_WARN_TOKENS=99999999 \
+  run env BUDGET_SESSION_TOKENS=8000 \
     bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/tr.jsonl")'"
   [ "${status}" -eq 2 ]
 }
@@ -332,7 +324,7 @@ _boundary() {
   _boundary >>"${TMPD}/pre.jsonl"
   jq -nc '{requestId:"post-1", message:{usage:{cache_read_input_tokens:1000}}}' >>"${TMPD}/pre.jsonl"
   jq -nc '{requestId:"post-2", message:{usage:{cache_read_input_tokens:1000}}}' >>"${TMPD}/pre.jsonl"
-  run env BUDGET_SESSION_TOKENS=9000 BUDGET_SESSION_WARN_TOKENS=99999999 \
+  run env BUDGET_SESSION_TOKENS=9000 \
     bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/pre.jsonl")'"
   [ "${status}" -eq 0 ]
 }
@@ -347,7 +339,7 @@ _boundary() {
     jq -nc --arg r "after-${i}" \
       '{requestId:$r, message:{usage:{cache_read_input_tokens:1000}}}' >>"${TMPD}/post.jsonl"
   done
-  run env BUDGET_SESSION_TOKENS=9000 BUDGET_SESSION_WARN_TOKENS=99999999 \
+  run env BUDGET_SESSION_TOKENS=9000 \
     bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/post.jsonl")'"
   [ "${status}" -eq 2 ]
 }
@@ -363,7 +355,7 @@ _boundary() {
   _boundary >>"${TMPD}/two.jsonl"
   jq -nc '{requestId:"last", message:{usage:{cache_read_input_tokens:1000}}}' >>"${TMPD}/two.jsonl"
   # Live spend is 1,000 -- only what follows the second boundary.
-  run env BUDGET_SESSION_TOKENS=1500 BUDGET_SESSION_WARN_TOKENS=99999999 \
+  run env BUDGET_SESSION_TOKENS=1500 \
     bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/two.jsonl")'"
   [ "${status}" -eq 0 ]
 }
@@ -374,7 +366,7 @@ _boundary() {
   _write_transcript "${TMPD}/man.jsonl" 10 1000
   _boundary manual >>"${TMPD}/man.jsonl"
   jq -nc '{requestId:"p1", message:{usage:{cache_read_input_tokens:1000}}}' >>"${TMPD}/man.jsonl"
-  run env BUDGET_SESSION_TOKENS=9000 BUDGET_SESSION_WARN_TOKENS=99999999 \
+  run env BUDGET_SESSION_TOKENS=9000 \
     bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/man.jsonl")'"
   [ "${status}" -eq 0 ]
 }
@@ -383,7 +375,7 @@ _boundary() {
   # The no-boundary path must behave exactly as before, or this fix would
   # have silently changed every session that never compacts.
   _write_transcript "${TMPD}/none.jsonl" 10 1000
-  run env BUDGET_SESSION_TOKENS=9000 BUDGET_SESSION_WARN_TOKENS=99999999 \
+  run env BUDGET_SESSION_TOKENS=9000 \
     bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/none.jsonl")'"
   [ "${status}" -eq 2 ]
 }
@@ -398,23 +390,9 @@ _boundary() {
       '{requestId:"req-DUP", uuid:$u, message:{usage:{cache_read_input_tokens:1000}}}' \
       >>"${TMPD}/dedup.jsonl"
   done
-  run env BUDGET_SESSION_TOKENS=1500 BUDGET_SESSION_WARN_TOKENS=99999999 \
+  run env BUDGET_SESSION_TOKENS=1500 \
     bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/dedup.jsonl")'"
   [ "${status}" -eq 0 ]
-}
-
-@test "compaction: the warn fires on live spend, not lifetime" {
-  # Measured rationale: of the 19 compacted transcripts on the dev machine, 16
-  # exceed the 10M warn on lifetime but only 1 does on live spend. Warning on
-  # lifetime would fire on nearly every session that has ever compacted, which
-  # is the nagging this change exists to remove.
-  _write_transcript "${TMPD}/warn.jsonl" 20 1000 # 20,000 lifetime
-  _boundary >>"${TMPD}/warn.jsonl"
-  jq -nc '{requestId:"w1", message:{usage:{cache_read_input_tokens:1000}}}' >>"${TMPD}/warn.jsonl"
-  run env BUDGET_SESSION_TOKENS=99999999 BUDGET_SESSION_WARN_TOKENS=5000 \
-    bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/warn.jsonl")'"
-  [ "${status}" -eq 0 ]
-  [ -z "${output}" ]
 }
 
 @test "compaction: lifetime spend is still reported when it differs" {
@@ -426,8 +404,10 @@ _boundary() {
     jq -nc --arg r "r${i}" \
       '{requestId:$r, message:{usage:{cache_read_input_tokens:1000}}}' >>"${TMPD}/rep.jsonl"
   done
-  run env BUDGET_SESSION_TOKENS=99999999 BUDGET_SESSION_WARN_TOKENS=5000 \
+  # Live 6,000 is over a 5,000 ceiling, so the block message carries both.
+  run env BUDGET_SESSION_TOKENS=5000 \
     bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/rep.jsonl")'"
+  [ "${status}" -eq 2 ]
   [[ "${output}" == *'lifetime'* ]]
   [[ "${output}" == *'since last compaction'* ]]
 }
@@ -444,12 +424,12 @@ _boundary() {
              message:{usage:{cache_read_input_tokens:7777}}}'
     jq -nc '{requestId:"after", message:{usage:{cache_read_input_tokens:1000}}}'
   } >"${TMPD}/ob.jsonl"
-  run env BUDGET_SESSION_TOKENS=1500 BUDGET_SESSION_WARN_TOKENS=99999999 \
+  run env BUDGET_SESSION_TOKENS=1500 \
     bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/ob.jsonl")'"
   [ "${status}" -eq 0 ]
 
   # And the other side: 1,000 must still be counted, not silently zeroed.
-  run env BUDGET_SESSION_TOKENS=900 BUDGET_SESSION_WARN_TOKENS=99999999 \
+  run env BUDGET_SESSION_TOKENS=900 \
     bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/ob.jsonl")'"
   [ "${status}" -eq 2 ]
 }
@@ -478,14 +458,14 @@ COMPACT_FIXTURE="${BATS_TEST_DIRNAME}/fixtures/compaction/session-auto-compacted
 @test "compaction replay: the real session drops from 18.5M to 5.4M" {
   # Ceiling between the two figures: the old whole-file count blocks here, the
   # post-boundary count does not. This is the bug, pinned against real data.
-  run env BUDGET_SESSION_TOKENS=10000000 BUDGET_SESSION_WARN_TOKENS=99999999 \
+  run env BUDGET_SESSION_TOKENS=10000000 \
     bash -c "\"${HOOK}\" <<<'$(_stop_input "${COMPACT_FIXTURE}")'"
   [ "${status}" -eq 0 ]
 }
 
-@test "compaction replay: the real session no longer trips the 10M soft warn" {
-  # At the shipped defaults this session warned on every turn while actually
-  # carrying 5.4M of a 25M budget.
+@test "compaction replay: the real session is silent at the shipped defaults" {
+  # This session once warned on every turn while carrying 5.4M of a 25M
+  # budget. At the shipped defaults it must print nothing.
   run bash -c "\"${HOOK}\" <<<'$(_stop_input "${COMPACT_FIXTURE}")'"
   [ "${status}" -eq 0 ]
   [ -z "${output}" ]
@@ -494,7 +474,7 @@ COMPACT_FIXTURE="${BATS_TEST_DIRNAME}/fixtures/compaction/session-auto-compacted
 @test "compaction replay: the fixture still blocks below its live spend" {
   # Guards against a fixture that reads as 0 and passes the two tests above
   # for the wrong reason. 5.4M live must exceed a 5M ceiling.
-  run env BUDGET_SESSION_TOKENS=5000000 BUDGET_SESSION_WARN_TOKENS=99999999 \
+  run env BUDGET_SESSION_TOKENS=5000000 \
     bash -c "\"${HOOK}\" <<<'$(_stop_input "${COMPACT_FIXTURE}")'"
   [ "${status}" -eq 2 ]
 }
@@ -530,16 +510,13 @@ COMPACT_FIXTURE="${BATS_TEST_DIRNAME}/fixtures/compaction/session-auto-compacted
 }
 
 @test "default session ceiling is 60M" {
-  # Raised from 30M on 2026-11-30 (owner's decision). Warn is pinned out of
-  # the way so only the hard ceiling is under test.
+  # Raised from 30M on 2026-11-30 (owner's decision).
   _write_transcript "${TMPD}/under.jsonl" 1 59990000 # just under 60M
-  run env BUDGET_SESSION_WARN_TOKENS=99999999 \
-    bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/under.jsonl")'"
+  run bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/under.jsonl")'"
   [ "${status}" -eq 0 ]
 
   _write_transcript "${TMPD}/over.jsonl" 1 60010000 # just over 60M
-  run env BUDGET_SESSION_WARN_TOKENS=99999999 \
-    bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/over.jsonl")'"
+  run bash -c "\"${HOOK}\" <<<'$(_stop_input "${TMPD}/over.jsonl")'"
   [ "${status}" -eq 2 ]
 }
 
@@ -627,7 +604,7 @@ _notice_entry() {
 }
 
 _run_stop() {
-  run env BUDGET_SESSION_TOKENS="$2" BUDGET_SESSION_WARN_TOKENS=99999999 \
+  run env BUDGET_SESSION_TOKENS="$2" \
     bash -c "\"${HOOK}\" <<<'$(_stop_input "$1")'"
 }
 

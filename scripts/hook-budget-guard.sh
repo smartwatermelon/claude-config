@@ -109,7 +109,6 @@ fi
 BUDGET_SUBAGENT_TOKENS="${BUDGET_SUBAGENT_TOKENS:-10000000}"
 # Session 60M: owner's call 2026-11-30; see CUSTOM_AGENTS.md.
 BUDGET_SESSION_TOKENS="${BUDGET_SESSION_TOKENS:-60000000}"
-BUDGET_SESSION_WARN_TOKENS="${BUDGET_SESSION_WARN_TOKENS:-10000000}"
 
 # Sum cache_read + cache_creation + input + output over a transcript.
 #
@@ -123,7 +122,7 @@ BUDGET_SESSION_WARN_TOKENS="${BUDGET_SESSION_WARN_TOKENS:-10000000}"
 # guard tightens as the operator does the exact thing that relieves the
 # pressure. Measured on a real auto-compacted session (huddle-transcribe,
 # 2026-09-08, 167,127 -> 11,604 tokens): the whole-file sum reads 18.5M and
-# trips the 10M soft-warn, while the post-boundary sum is 5.4M. 13.1M of the
+# tripped the then-10M soft warn, while the post-boundary sum is 5.4M. 13.1M of the
 # reported spend was context that had already been dropped.
 #
 # Both triggers reset. `trigger` is "manual" (/compact) or "auto", and auto is
@@ -133,11 +132,8 @@ BUDGET_SESSION_WARN_TOKENS="${BUDGET_SESSION_WARN_TOKENS:-10000000}"
 # cost is (turns x context size), and after a boundary the context genuinely
 # is smaller, whoever shrank it.
 #
-# LIFETIME IS STILL COMPUTED, but only to REPORT, never to trigger. Both
-# thresholds gate on live spend; when lifetime differs it is appended to the
-# message so the full cost of a long session is never hidden. Warning on
-# lifetime was tried first and rejected on measurement -- see the note above
-# the soft-warn branch.
+# LIFETIME IS COMPUTED only to REPORT, never to trigger. The block
+# message shows it when it differs from live spend.
 #
 # Only `subtype` is read from the boundary. compactMetadata carries trigger,
 # preTokens, postTokens and cumulativeDroppedTokens, but none of them are
@@ -262,8 +258,8 @@ case "${event}" in
     [[ -n "${transcript}" ]] || exit 0
 
     # Two numbers, two jobs. `spent` is post-compaction spend and gates the
-    # hard block; `lifetime` is the whole file and drives the soft warn, so a
-    # repeatedly-compacted session still surfaces instead of running silent.
+    # hard block; `lifetime` is the whole file and is only reported in the
+    # block message, so a repeatedly-compacted session shows its full cost.
     spent=$(_sum_tokens "${transcript}" live)
     lifetime=$(_sum_tokens "${transcript}" lifetime)
     _spent_h=$(_fmt_m "${spent}")
@@ -303,34 +299,8 @@ case "${event}" in
       exit 0
     fi
 
-    # Soft warning: advisory, never blocks. Exists so the first signal a
-    # human gets is not a hard stop. Goes to stdout as systemMessage (shown
-    # to the user) rather than stderr, because there is no decision for the
-    # model to make here yet -- blocking on a warning is how a guard becomes
-    # the thing burning the tokens.
-    #
-    # WARN ON LIVE SPEND, NOT LIFETIME -- measured, not assumed.
-    #
-    # The first draft of this fix warned on lifetime, reasoning that a session
-    # which has compacted through 40M should still be visible. Checked against
-    # all 19 compacted transcripts on this machine: 16 of them exceed the 10M
-    # warn on lifetime while only 1 exceeds it on live spend. Two sit above
-    # the 25M HARD ceiling on lifetime (25.6M and 24.3M) while actually
-    # carrying 8.4M and 8.0M.
-    #
-    # A warning that fires on essentially every session that has ever
-    # compacted is not a signal, it is the nagging this fix exists to remove,
-    # and it trains the operator to raise BUDGET_SESSION_WARN_TOKENS until the
-    # warn is dead for real runaways too. Lifetime stays in the message when
-    # it differs, so the number is never hidden -- it just does not trigger.
-    if [[ "${spent}" -gt "${BUDGET_SESSION_WARN_TOKENS}" ]]; then
-      if [[ -n "${_compact_note}" ]]; then
-        _warn_msg="💸 Session spend: ${_life_h} tokens lifetime, ${_spent_h} since last compaction (hard stop at ${_ceil_h})."
-      else
-        _warn_msg="💸 Session spend: ${_spent_h} tokens (hard stop at ${_ceil_h})."
-      fi
-      jq -nc --arg m "${_warn_msg}" '{systemMessage: $m}'
-    fi
+    # Below the ceiling, Stop is silent. The advisory spend line was
+    # removed 2026-12-07 at the owner's request.
     exit 0
     ;;
 
