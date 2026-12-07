@@ -694,7 +694,7 @@ _near_entry() {
   [ "$(printf '%s\n' "${output}" | wc -l | tr -d ' ')" -eq 1 ]
   run jq -r '.systemMessage' <<<"${output}"
   [[ "${output}" == 'Budget notice: main thread at 0.0M of 0.0M tokens.'* ]]
-  [[ "${output}" == *'the session stops until you compact.'* ]]
+  [[ "${output}" == *'the hook stops work once and hands you the decision.'* ]]
   [[ "${output}" == *'[budget-guard:near-ceiling]'* ]]
 }
 

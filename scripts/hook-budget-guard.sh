@@ -305,7 +305,7 @@ case "${event}" in
     # _spent_h and _ceil_h are set above, before the hard-stop branch.
     if ((spent * 100 >= BUDGET_SESSION_TOKENS * BUDGET_NOTICE_PCT)); then
       if [[ "$(_already_warned "${transcript}" near-ceiling)" == 'no' ]]; then
-        _msg="Budget notice: main thread at ${_spent_h} of ${_ceil_h} tokens. At ${_ceil_h} the session stops until you compact. $(_notice_marker near-ceiling)"
+        _msg="Budget notice: main thread at ${_spent_h} of ${_ceil_h} tokens. At ${_ceil_h} the hook stops work once and hands you the decision. $(_notice_marker near-ceiling)"
         jq -nc --arg m "${_msg}" '{systemMessage: $m}'
       fi
     fi
