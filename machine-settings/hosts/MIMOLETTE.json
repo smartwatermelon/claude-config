@@ -15,6 +15,7 @@
       "maestro *",
       "npm run android:emulator*",
       "npm run ios:simulator*",
+      "npm run ios:screenshots*",
       "npm run test:e2e:android*",
       "npm run test:e2e:ios*",
       "open -a Simulator*",

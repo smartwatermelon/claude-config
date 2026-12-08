@@ -69,6 +69,27 @@ Wait for the background push task to complete before retrying.
 - Never use `agentro@<host>.local`. The ssh wrapper's host block catches the
   `.local` name and logs in as the owner, so the `agentro` user is ignored.
 
+## Simulator and emulator tools on MIMOLETTE
+
+- `machine-settings/hosts/MIMOLETTE.json` lists `xcrun simctl *`, `maestro *`,
+  `adb *`, `npm run ios:simulator*`, `npm run ios:screenshots*` and the other
+  mobile scripts in `sandbox.excludedCommands`. Inside the sandbox,
+  `xcrun simctl` cannot reach CoreSimulatorService ("connection became
+  invalid", "Connection refused").
+- An entry matches the command text, and every command in the Bash call must
+  match one. Checked 2026-12-08 with Claude Code 2.1.340:
+  - Runs unsandboxed: `xcrun simctl list devices`,
+    `xcrun simctl list devices 2>&1`.
+  - Stays sandboxed: `xcrun simctl list devices | grep Booted`,
+    `FOO=1 xcrun simctl list devices`, `/usr/bin/xcrun simctl list devices`.
+  - The docs say a `cd`, a redirect to a file or a `$(...)` also keeps the
+    whole call sandboxed, so `cd mobile && npm run ios:simulator` fails.
+- Make the call one bare command. To run an npm script from another folder,
+  use `npm run ios:simulator --prefix <abs path to mobile>`; npm runs the
+  script in that folder. Filter output in a second call, not a pipe.
+- Do not add `grep`, `head` or other general commands to the list to make a
+  pipe match: that takes them out of the sandbox everywhere.
+
 ## Repository layout detail (claude-config)
 
 - **Deploy clone** at `~/.local/share/claude-config` is kept on `origin/main`
