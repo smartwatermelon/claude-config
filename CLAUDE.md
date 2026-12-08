@@ -173,6 +173,7 @@ Name anything unresolved or unchecked. Never report a gate as passed without che
 ## Execution Preferences
 
 - **Plans execute subagent-driven by default** — a fresh subagent per task or commit boundary. Do not ask; override only when Andrew says "inline", "execute in this session" or "don't use subagents".
+- **On the top-tier model, coordinate; delegate the work.** When the main session runs on the most capable model (now Fable), Andrew wants a coordinator. Split the work into tasks and give each to an Agent on a lower tier, with `model` set: `haiku` to find and read, `sonnet` to make a specified change, `opus` to design, debug or review. Keep the plan, the briefs, the checks on what agents report, the decisions and the talk with Andrew. Do a task yourself only when it is less work than its brief. Subagents do their task and do not delegate further. Details: `~/.claude/docs/CUSTOM_AGENTS.md` ("Coordinator mode").
 - **Parallel agents get one worktree each**, made with the Protocol 1 command; give each agent its literal path. A shared checkout is not isolation.
 - **To commit in a worktree inside the sandbox**, enter it with `EnterWorktree(path=<worktree>)` (never the name form) and leave with `ExitWorktree(action="keep")`, never `remove`. Details: `GOTCHAS.md`.
 - **Write file paths in chat as absolute** (`/Users/arich/...` or `~/...`); iTerm2 turns a bare `word/word.ext` into a dead URL. `file:line` refs and code blocks are exempt.
