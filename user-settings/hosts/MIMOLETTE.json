@@ -14,7 +14,9 @@
   },
   "enabledPlugins": {
     "cloudflare@claude-plugins-official": true,
-    "sentry@claude-plugins-official": true
+    "sentry@claude-plugins-official": true,
+    "cc-plugin-tips@builtin": false,
+    "cc-plugin-verbs@builtin": false
   },
   "modelSettings": {
     "claude-fable-5": {
