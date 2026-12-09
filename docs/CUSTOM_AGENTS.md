@@ -162,6 +162,54 @@ than a generic one.
   review, the codebase-mode scan, and as the arbiter when `code-reviewer` and
   `adversarial-reviewer` disagree.
 
+## Coordinator mode
+
+When Andrew launches the main session on the most capable model (Fable, as of
+2026-12), he wants that session to coordinate, not to do the work (his instruction,
+2026-12-08). The coordinator's context is the one thing no subagent can
+replace, and every file it reads itself is re-read on every later turn (see
+[What actually drives the cost](#what-actually-drives-the-cost)).
+
+The rule applies to the main session only. A subagent does its task and does
+not delegate further, whatever model it runs on. On any other main-session
+model, the rule is off and the ordinary guidance applies.
+
+**The coordinator delegates** with the Agent tool and sets `model` on each
+call. Without `model`, an agent with no pin runs on the coordinator's own
+model, and nothing moves to a lower tier.
+
+| Tier | Give it | Examples |
+|---|---|---|
+| `haiku` | Finding and reading. The answer is a fact or a location. | search the repo, read logs, check CI state, list what calls a function |
+| `sonnet` | A change that is already specified. | write the code and tests for a decided design, apply a known fix, mechanical edits across files |
+| `opus` | Work that needs judgment. | design, root-cause debugging, code review, a change whose shape is not yet decided |
+
+Choose the lowest tier that can do the task. If its report is wrong or thin,
+send the task again one tier up; do not do it yourself.
+
+**The coordinator keeps:**
+
+- the plan, and the split into tasks;
+- the brief for each agent (see [Writing a thrifty dispatch
+  prompt](#writing-a-thrifty-dispatch-prompt));
+- the check of each agent's claims against live state (Protocol 4);
+- every decision, confirmation and merge step, and every classifier denial an
+  agent reports;
+- all talk with Andrew.
+
+**Limits:**
+
+- Do a task yourself when it is less work than its brief: one or two tool
+  calls, or a lookup whose target you already know.
+- Do not pass `model` to an agent whose definition pins one
+  (`adversarial-reviewer` is `opus`). The pin was chosen for that agent.
+- A fork runs on the coordinator's model and carries its whole context. Use a
+  fresh agent, not a fork, when the goal is to move work to a lower tier.
+- This covers the Agent tool only. The Workflow tool still needs Andrew to ask
+  for it in his own words.
+- The rules for every subagent still apply: one worktree each, the 30-second
+  test rule, the read-only negative, and the budget below.
+
 ## Subagent Lifetime Budget
 
 Scope a subagent's task so it can finish in about **5 minutes**. An agent that
