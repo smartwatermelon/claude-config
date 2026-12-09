@@ -46,6 +46,7 @@ dev-mods
 seed-admin
 ssh
 child-logs
+rm-guard
 # Files
 .claude.json
 .DS_Store
