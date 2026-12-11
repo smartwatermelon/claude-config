@@ -1006,6 +1006,16 @@ write_group() { mkdir -p "${SRC}/groups" && cat >"${SRC}/groups/$1.json"; }
   done
 }
 
+@test "repo sources: MIMOLETTE takes the iOS simulator commands out of the sandbox" {
+  local src="${BATS_TEST_DIRNAME}/../machine-settings" entry
+  mkdir -p "${FAKE_HOME}/Library/CloudStorage/GoogleDrive-x@example.com/My Drive/Claude Handoff"
+  MACHINE_SETTINGS_HOST="MIMOLETTE" run build --src "${src}"
+  [ "${status}" -eq 0 ]
+  for entry in "xcrun simctl *" "maestro *" "npm run ios:simulator*" "npm run ios:screenshots*"; do
+    jq -e --arg e "${entry}" '.sandbox.excludedCommands | index($e) != null' "${OUT}" >/dev/null
+  done
+}
+
 @test "repo sources: user-settings/ builds for every host file and with none, with no private values" {
   local src="${BATS_TEST_DIRNAME}/../user-settings" f host
   [[ -f "${src}/base.json" ]]
