@@ -259,6 +259,59 @@ _case "${PERSONIFY}" "env without -C, APPROVED" \
 _case "${PERSONIFY}" "xargs on an unrelated command" \
   "$(_b64 "echo a | xargs echo")" 0
 
+echo "=== personify: verb inside a command substitution (claude-config#815) ==="
+# The NAME= strip ate a verb that opened its value's $( or backtick: nothing was gated.
+_case "${PERSONIFY}" "815: assigned \$( ) with git -C, NOT approved" \
+  "$(_b64 "P=${_dollar}(git -C /tmp commit -F ${UNAPPROVED_TEXT})")" 2
+_case "${PERSONIFY}" "815: assigned \$( ), NOT approved" \
+  "$(_b64 "P=${_dollar}(git commit -F ${UNAPPROVED_TEXT})")" 2
+_case "${PERSONIFY}" "815: assigned backticks, NOT approved" \
+  "$(_b64 "P=\`git commit -F ${UNAPPROVED_TEXT}\`")" 2
+_case "${PERSONIFY}" "815: assigned \$( ) gh pr create, NOT approved" \
+  "$(_b64 "P=${_dollar}(gh pr create --title t --body-file ${UNAPPROVED_TEXT})")" 2
+_case "${PERSONIFY}" "815: assigned \$( ) after &&, NOT approved" \
+  "$(_b64 "true && P=${_dollar}(git commit -F ${UNAPPROVED_TEXT})")" 2
+_case "${PERSONIFY}" "815: \$( ) inside double quotes, NOT approved" \
+  "$(_b64 "echo \"${_dollar}(git commit -F ${UNAPPROVED_TEXT})\"")" 2
+_case "${PERSONIFY}" "815: assigned double-quoted \$( ), NOT approved" \
+  "$(_b64 "P=\"${_dollar}(git commit -F ${UNAPPROVED_TEXT})\"")" 2
+_case "${PERSONIFY}" "815: env NAME=\$( ), NOT approved" \
+  "$(_b64 "env P=${_dollar}(git commit -F ${UNAPPROVED_TEXT}) true")" 2
+_case "${PERSONIFY}" "815: assigned \$( ) gh api body field, NOT approved" \
+  "$(_b64 "P=${_dollar}(gh api repos/o/r/issues/5/comments -F body=@${UNAPPROVED_TEXT})")" 2
+# The gate cannot read that shape, so it denies even approved text.
+_case "${PERSONIFY}" "815: assigned \$( ), APPROVED, still denied" \
+  "$(_b64 "P=${_dollar}(git commit -F ${APPROVED_TEXT})")" 2
+# A closed substitution before the verb was caught before #815; it must stay caught.
+_case "${PERSONIFY}" "815: X=\$(date) before an inline commit" \
+  "$(_b64 "X=${_dollar}(date) git commit -m x")" 2
+_case "${PERSONIFY}" "815: X=\$(date) before gh pr create --body" \
+  "$(_b64 "X=${_dollar}(date) gh pr create --title t --body x")" 2
+_case "${PERSONIFY}" "815: verb words in a single-quoted -m text" \
+  "$(_b64 "git commit -m 'P=${_dollar}(git commit -F x)'")" 2
+# Read-only substitutions and plain text assignments stay ungated.
+_case "${PERSONIFY}" "815: single-quoted assignment, no substitution" \
+  "$(_b64 "P='git commit -F x'")" 0
+_case "${PERSONIFY}" "815: assigned \$( ) gh api read" \
+  "$(_b64 "S=${_dollar}(gh api repos/o/r/pulls/5 --jq .head.sha)")" 0
+_case "${PERSONIFY}" "815: assigned \$( ) gh api read, then an approved comment" \
+  "$(_b64 "S=${_dollar}(gh api repos/o/r/pulls/5 --jq .x) && gh pr comment 5 --body-file ${APPROVED_TEXT}")" 0
+_case "${PERSONIFY}" "815: assigned \$( ) gh api graphql read with -F" \
+  "$(_b64 "S=${_dollar}(gh api graphql -F owner=o -f query=q)")" 0
+# Known over-blocks, kept fail-closed: any gh pr/issue verb, and a single-quoted literal.
+_case "${PERSONIFY}" "815: assigned \$( ) gh pr edit label (over-block)" \
+  "$(_b64 "P=${_dollar}(gh pr edit 5 --add-label bug)")" 2
+_case "${PERSONIFY}" "815: single-quoted literal \$( ) (over-block)" \
+  "$(_b64 "P='${_dollar}(git commit -F x)'")" 2
+_case "${PERSONIFY}" "815: assigned \$( ) rev-parse" \
+  "$(_b64 "H=${_dollar}(git rev-parse HEAD)")" 0
+_case "${PERSONIFY}" "815: assigned \$( ) log" \
+  "$(_b64 "L=${_dollar}(git log --oneline -1)")" 0
+_case "${PERSONIFY}" "815: assigned \$( ) gh pr view" \
+  "$(_b64 "V=${_dollar}(gh pr view 12 --json url)")" 0
+_case "${PERSONIFY}" "815: assigned rev-parse, then an approved commit" \
+  "$(_b64 "H=${_dollar}(git rev-parse HEAD) && git commit -F ${APPROVED_TEXT}")" 0
+
 echo "=== personify: gh pr review carries a body (claude-config#548) ==="
 # Review bodies reach another person exactly as a PR comment does. The event
 # flags (--approve, --request-changes, --comment) carry no text; only a body

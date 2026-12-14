@@ -1034,6 +1034,16 @@ _gh_destination() {
   if grep -qE -- '[[:space:]]-R[^[:space:]]' <<<"${seg}"; then
     _deny_dest "attached -R<value> form; write -R <owner/name> with a space" "${surface}"
   fi
+  # #627: spellings the extractors below miss, so the cwd would decide the route. Deny them; the plain form routes.
+  if grep -qiE -- 'www\.github\.com/' <<<"${seg}"; then
+    _deny_dest "a www.github.com URL; write it as github.com/<owner>/<name>" "${surface}"
+  fi
+  if grep -qE -- '[[:space:]]-[A-Za-z]+R' <<<"${seg}"; then
+    _deny_dest "-R inside a short-flag group (such as -dR); write -R <owner/name> as its own word" "${surface}"
+  fi
+  if grep -qE -- "[\"'](-R|--repo)([[:space:]=\"']|$)" <<<"${seg}"; then
+    _deny_dest "a quoted -R or --repo; write -R <owner/name> without quotes" "${surface}"
+  fi
   blank="$(printf '%s\n' "${seg}" | sed -E "s/\"[^\"]*\"/\"\"/g; s/'[^']*'/''/g")"
   for c in '[[:space:]](-R|--repo)([[:space:]]|=|$)' 'github\.com/'; do
     n="$(_count_re "${c}" "${seg}")"
@@ -2077,6 +2087,30 @@ _gate_segment() {
   fi
   return 0
 }
+
+# #815: the NAME= strip eats a verb that opens the value's $( or backtick. Deny it; gh api only if the rest can carry text.
+_subst_assign="[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*(\\\$\\(|${bt})[[:space:]]*"
+_joined_flat="$(printf '%s\n' "${_joined}" | tr '\n' ' ')"
+for _re in "${commit_re}" "${ready_re}" "${gh_re}" "${gh_more_re}" "${api_re}"; do
+  _rc=0
+  _tail="$(grep -oE -- "${_subst_assign}${_re#"${_sep}"}.*" <<<"${_joined_flat}")" || _rc=$?
+  # 1 is no match; above 1 is a grep error, which must not skip the check.
+  if ((_rc > 1)); then
+    echo "🛑 BLOCKED: the #815 substitution check failed (grep exit ${_rc}); the gate cannot tell if a gated verb runs here" >&2
+    exit 2
+  fi
+  ((_rc == 0)) || continue
+  if [[ "${_re}" == "${api_re}" ]] && ! _api_is_gated "${_tail}" && ! _api_submits_review "${_tail}" &&
+    ! _gql_marks_ready "${_tail}" && ! grep -qE -- '[[:space:]]--input([[:space:]]|=)' <<<"${_tail}"; then
+    continue
+  fi
+  _suspended && exit 0
+  {
+    echo "🛑 BLOCKED: a git commit or gh text command runs inside \$( ) or backticks in a NAME= assignment; the gate cannot check it"
+    echo '  Run it as a plain command with -F <absolute file> (or --body-file), then read its output in a separate command.'
+  } >&2
+  exit 2
+done
 
 pieces="$(_segments)"
 starts="$(_segment_starts)"
