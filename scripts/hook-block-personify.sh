@@ -1940,7 +1940,7 @@ _input_tmpdir() {
 
 # gh api --input: every JSON "body" key is matched by hash, as -F body=@file is. A pending review: lint only.
 _verify_api_input() {
-  local seg="$1" surface="API --input body" path cap_kind exempt=0 p n=0 out bodies
+  local seg="$1" surface="API --input body" path cap_kind kind exempt=0 review=0 p n=0 out bodies
   path="$(_extract_path "${seg}" '--input')"
   if [[ "${seg}" == *graphql* ]]; then
     # A GraphQL body passes only in the inline form _verify_gql_body reads; through --input it never passes.
@@ -1976,21 +1976,25 @@ _verify_api_input() {
     ! jq -e '[paths | select(.[-1] == "event")] | length > 0' "${path}" >/dev/null 2>&1; then
     LINT_ONLY=1
   fi
+  _api_pending_review "${seg}" && review=1
   _input_tmpdir
   bodies="$(jq -c 'paths | select(.[-1] == "body")' "${path}")" || _deny "jq could not list the bodies in ${path}" "${surface}"
   while IFS= read -r p; do
     [[ -n "${p}" ]] || continue
     n=$((n + 1))
+    # A review's inline comments[N].body is a line comment (#930); any other body keeps the endpoint's kind.
+    kind="${cap_kind}"
+    ((review)) && [[ "${p}" =~ ^\[\"comments\",[0-9]+,\"body\"\]$ ]] && kind="line-comment"
     out="${_INPUT_TMP}/body-${n}"
     if ! jq -e -j --argjson p "${p}" 'getpath($p) | strings' "${path}" >"${out}" 2>/dev/null; then
       ((exempt)) && continue
       _deny "a body in ${path} is not a string, so it cannot be verified" "${surface}"
     fi
     if ((exempt)); then
-      [[ -x "${SCRIPT_DIR}/gate-lint.sh" ]] && { "${SCRIPT_DIR}/gate-lint.sh" --mode warn "${cap_kind}" "${out}" >&2 || true; }
+      [[ -x "${SCRIPT_DIR}/gate-lint.sh" ]] && { "${SCRIPT_DIR}/gate-lint.sh" --mode warn "${kind}" "${out}" >&2 || true; }
       continue
     fi
-    _verify_path "${out}" "${surface}" "${cap_kind}"
+    _verify_path "${out}" "${surface}" "${kind}"
   done <<<"${bodies}"
   return 0
 }

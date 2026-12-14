@@ -1,0 +1,17 @@
+gh api repos/o/r/pulls/1/reviews --jq '.[] | select(.state=="APPROVE")'
+----
+gh api --paginate --slurp /repos/o/r/pulls/1/reviews -q '.[][] | "\(.user.login) \(.state)"'
+----
+gh api -H 'Accept: application/vnd.github+json' -H X-GitHub-Api-Version:2022-11-28 repos/o/r/pulls/1/reviews/22 --jq .body
+----
+gh api --method GET repos/my-org/my.repo/pulls/12/reviews/22/comments 2>/dev/null; gh api user --jq .login
+----
+gh api -X GET repos/o/r/pulls/1/reviews --jq '.[] | select(.body | test("approve"; "i"))' 2>&1 && gh pr view 1 -R o/r --json reviewDecision,reviews --jq '.reviews[] | select(.state=="APPROVE")'
+----
+gh pr checks 1 -R o/r; gh api repos/o/r/pulls/1/reviews --jq '[.[] | {u: .user.login, s: .state}] | map(select(.s != "APPROVE"))'
+----
+gh pr view 77 --json files --jq '.files[].path' && gh api repos/o/r/pulls/77/reviews --jq '.[].state'
+----
+gh api -X DELETE repos/o/r/pulls/7/reviews/123
+----
+gh api --method DELETE /repos/o/r/pulls/7/reviews/123

@@ -125,6 +125,20 @@ mkdir -p "${PB%/*}"
 cp "${B200}" "${PB}"
 _case "a pulls/N/comments in the body file path is not the endpoint" 2 "pr-comment body: 200/140" \
   "gh api user/x -F body=@${PB}"
+# A pending review (#930): an inline comments[].body is a line comment; the top-level body stays pr-comment.
+RV="repos/twistedmelonman/y/pulls/5/reviews"
+_review_json() { jq -n --arg t "$(_chars "$1")" --arg i "$(_chars "$2")" \
+  '{commit_id:"abc",body:$t,comments:[{path:"a",line:1,body:$i}]}' >"$3"; }
+_review_json 10 244 "${TMP}/rv244.json"
+_review_json 10 300 "${TMP}/rv300.json"
+_review_json 200 10 "${TMP}/rvtop200.json"
+_case "pending review: a 244-char inline comment passes as line-comment" 0 "" \
+  "gh api -X POST ${RV} --input ${TMP}/rv244.json"
+_case "pending review: a 300-char inline comment is over line-comment" 2 "line-comment body: 300/280" \
+  "gh api -X POST ${RV} --input ${TMP}/rv300.json"
+_case "pending review: a 200-char top-level body is over pr-comment" 2 "pr-comment body: 200/140" \
+  "gh api -X POST ${RV} --input ${TMP}/rvtop200.json"
+_case "deleting a pending review carries no text" 0 "" "gh api -X DELETE ${RV}/9"
 # A real stage as issue: 290 chars fit the issue body (no cap) and not the pr
 # body (280). Approval is what open does on APPROVED: pending/<key>/<name>
 # moves to approved/<key>/<name>.
