@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prints skip=true only when a PR changes scripts/known-runtime.txt alone (#732). Any error prints skip=false.
+# Prints skip=true when every changed path is known-runtime.txt (#732) or *.md (#809). Any error prints skip=false.
 set -uo pipefail
 unset CDPATH
 
@@ -27,8 +27,8 @@ fi
 [[ -n "${files}" ]] || run_all "the changed-file list is empty"
 
 while IFS= read -r path; do
-  [[ "${path}" == "${SKIP_ONLY_FILE}" ]] || run_all "${path} changed"
+  [[ "${path}" == "${SKIP_ONLY_FILE}" || "${path}" == *.md ]] || run_all "${path} changed"
 done <<<"${files}"
 
-echo "ci-tests-scope: only ${SKIP_ONLY_FILE} changed; skipping the full suite" >&2
+echo "ci-tests-scope: only ${SKIP_ONLY_FILE} and Markdown files changed; skipping the full suite" >&2
 echo "skip=true"

@@ -55,7 +55,7 @@ scope() {
 }
 
 @test "another file listed first, then known-runtime.txt: does not skip" {
-  scope GH_STUB_JSON='{"files":[{"filename":"README.md"},{"filename":"scripts/known-runtime.txt"}]}'
+  scope GH_STUB_JSON='{"files":[{"filename":"scripts/run-tests.sh"},{"filename":"scripts/known-runtime.txt"}]}'
   [ "${output}" = "skip=false" ]
 }
 
@@ -107,6 +107,36 @@ scope() {
 }
 
 # The one case that skips.
+
+@test "Markdown files alone: skips" {
+  scope GH_STUB_JSON='{"files":[{"filename":"README.md"},{"filename":"docs/plans/x.md"},{"filename":"skills/a/SKILL.md"}]}'
+  [ "${status}" -eq 0 ]
+  [ "${output}" = "skip=true" ]
+  [[ "${stderr}" == *"skipping the full suite"* ]]
+}
+
+@test "Markdown plus one other file: does not skip" {
+  scope GH_STUB_JSON='{"files":[{"filename":"README.md"},{"filename":"scripts/run-tests.sh"}]}'
+  [ "${output}" = "skip=false" ]
+  [[ "${stderr}" == *"scripts/run-tests.sh changed"* ]]
+}
+
+@test "Markdown plus known-runtime.txt: skips" {
+  scope GH_STUB_JSON='{"files":[{"filename":"README.md"},{"filename":"scripts/known-runtime.txt"}]}'
+  [ "${output}" = "skip=true" ]
+}
+
+@test "a rename from Markdown to a non-Markdown path: does not skip" {
+  scope GH_STUB_JSON='{"files":[{"filename":"scripts/x.sh","status":"renamed","previous_filename":"docs/x.md"}]}'
+  [ "${output}" = "skip=false" ]
+}
+
+@test "a name that only contains .md: does not skip" {
+  scope GH_STUB_JSON='{"files":[{"filename":"docs/x.md.sh"}]}'
+  [ "${output}" = "skip=false" ]
+  scope GH_STUB_JSON='{"files":[{"filename":"docs/mdfile"}]}'
+  [ "${output}" = "skip=false" ]
+}
 
 @test "known-runtime.txt alone: skips" {
   scope GH_STUB_JSON="${ONLY}"
@@ -169,4 +199,22 @@ _drop_reviewed() {
   local other='x/scripts/tests/test-other.sh:59:echo "=== update-tools.sh and the deploy clone ==="'
   out="$(_drop_reviewed <<<"${other}")"
   [ "${out}" = "${other}" ]
+}
+
+# The Markdown skip is safe only while no suite reads a real Markdown file from the repo. Suites that write their own
+# .md fixtures under a temp dir are fine; a suite that names a repo-rooted .md path must make the script stop skipping it.
+@test "no test suite reads a Markdown file from the repo" {
+  local hits dir
+  for dir in tests scripts/tests hooks/tests test-pre-merge-review.sh; do
+    [ -e "${REPO_ROOT}/${dir}" ]
+  done
+  hits="$(grep -rnE '(REPO_ROOT|REPO_DIR|BATS_TEST_DIRNAME|SCRIPT_DIR|PROJECT_ROOT)\}?/[^ "]*\.md|(\.\./)+[^ "]*\.md' \
+    "${REPO_ROOT}/tests" "${REPO_ROOT}/scripts/tests" "${REPO_ROOT}/hooks/tests" "${REPO_ROOT}/test-pre-merge-review.sh" \
+    | grep -v '/tests/test_ci_tests_scope\.bats:' \
+    | grep -vE ':[0-9]+:[[:space:]]*#' || true)"
+  if [[ -n "${hits}" ]]; then
+    echo "these suite lines name a repo Markdown file; make ci-tests-scope.sh stop skipping it:"
+    echo "${hits}"
+    return 1
+  fi
 }
