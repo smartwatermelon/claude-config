@@ -1034,6 +1034,16 @@ _gh_destination() {
   if grep -qE -- '[[:space:]]-R[^[:space:]]' <<<"${seg}"; then
     _deny_dest "attached -R<value> form; write -R <owner/name> with a space" "${surface}"
   fi
+  # #627: spellings the extractors below miss, so the cwd would decide the route. Deny them; the plain form routes.
+  if grep -qiE -- 'www\.github\.com/' <<<"${seg}"; then
+    _deny_dest "a www.github.com URL; write it as github.com/<owner>/<name>" "${surface}"
+  fi
+  if grep -qE -- '[[:space:]]-[A-Za-z]+R' <<<"${seg}"; then
+    _deny_dest "-R inside a short-flag group (such as -dR); write -R <owner/name> as its own word" "${surface}"
+  fi
+  if grep -qE -- "[\"'](-R|--repo)([[:space:]=\"']|$)" <<<"${seg}"; then
+    _deny_dest "a quoted -R or --repo; write -R <owner/name> without quotes" "${surface}"
+  fi
   blank="$(printf '%s\n' "${seg}" | sed -E "s/\"[^\"]*\"/\"\"/g; s/'[^']*'/''/g")"
   for c in '[[:space:]](-R|--repo)([[:space:]]|=|$)' 'github\.com/'; do
     n="$(_count_re "${c}" "${seg}")"

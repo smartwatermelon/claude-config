@@ -251,6 +251,17 @@ _case "GH_REPO with gh api repos/{owner}/{repo} denies" 2 "GH_REPO" "${PERSONAL}
   "GH_REPO=beacon-biosignals/x gh api repos/{owner}/{repo}/issues/1/comments -F body=@${TXT}"
 _case "title carrying -R cannot steer away from a review cwd" 2 "inside quoted text" "${BEACON}" \
   "gh pr create --title \"see -R twistedmelonman/y\" --body-file ${TXT}"
+# claude-config#627: unusual spellings of a review destination from an exempt cwd must not pass.
+_case "627: www.github.com <URL> denies" 2 "www.github.com URL" "${PERSONAL}" \
+  "gh pr comment https://www.github.com/beacon-biosignals/x/pull/5 --body-file ${TXT}"
+_case "627: -dR short-flag group denies" 2 "short-flag group" "${PERSONAL}" \
+  "gh pr create -dR beacon-biosignals/x --body-file ${TXT}"
+_case "627: single-quoted '-R' denies" 2 "quoted -R or --repo" "${PERSONAL}" \
+  "gh pr create '-R' beacon-biosignals/x --body-file ${TXT}"
+_case "627: double-quoted --repo= denies" 2 "quoted -R or --repo" "${PERSONAL}" \
+  "gh pr create \"--repo=beacon-biosignals/x\" --body-file ${TXT}"
+_case "627: -R as its own word still routes" 2 "no visual approval matches" "${PERSONAL}" \
+  "gh pr edit 5 -R beacon-biosignals/x --body-file ${TXT}"
 _case "title carrying -R cannot override a real -R" 2 "inside quoted text" "${PERSONAL}" \
   "gh pr create -R beacon-biosignals/x --title \"x -R twistedmelonman/y\" --body-file ${TXT}"
 _case "title carrying a github.com URL denies" 2 "inside quoted text" "${BEACON}" \
