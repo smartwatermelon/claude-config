@@ -30,7 +30,7 @@ jobs:
 
       - name: Note skipped suite
         if: steps.scope.outputs.skip == 'true'
-        run: echo "::notice::Full suite skipped; only scripts/known-runtime.txt changed and no suite reads it (#732)."
+        run: echo "::notice::Full suite skipped; only Markdown and known-runtime.txt changed (#732, #809)."
 
       # Several suites exercise dotfiles' gh-wrapper.sh through GH_WRAPPER_LIB.
       # Tracks dotfiles main rather than a pinned SHA on purpose: the installed
