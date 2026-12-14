@@ -467,7 +467,10 @@ ${w}" \
     "gh api ${e} # '
 -f event=APPROVE'" \
     "gh api ${e} --input /x/a.json" \
-    "gh api ${e} 2>&1 -f event=APPROVE"
+    "gh api ${e} 2>&1 -f event=APPROVE" \
+    "gh api \"repos/o/r/pulls/7/rev\"\"iews\" -f event=APPROVE" \
+    "gh api repos/o/r/pulls/7/rev''iews -F event=@/x/ev" \
+    "gh api repos/o/r/pulls/7/rev\\iews -f body=x -f event=COMMENT"
 }
 
 @test "known-bad: a command too long to split still gets the whole-command checks" {
