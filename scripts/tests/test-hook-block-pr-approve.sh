@@ -40,6 +40,16 @@ check "read: two adjacent --json flags" 0 "gh api ${EP}; gh pr view 1 --json bod
 check "read: reviewDecision filter on APPROVED" 0 "gh api ${EP}; gh pr view 1 --json reviewDecision --jq 'select(.reviewDecision==\"APPROVED\")'"
 check "unrelated: no reviews endpoint" 0 "gh pr view 1 --repo o/r --json title"
 
+# Early allow (#858, #930): whole-command shapes only — should PASS (exit 0)
+check "allowlist: filter on the APPROVE word" 0 "gh api ${EP} --jq '.[]|select(.state==\"APPROVE\")'"
+check "allowlist: read beside gh pr checks" 0 "gh pr checks 1 -R o/r && gh api ${EP}/5 --jq '.body|test(\"approve\")'"
+check "allowlist: DELETE of a pending review" 0 "gh api -X DELETE ${EP}/5"
+# The same shapes with anything else — main's checks decide (exit 2 here)
+check "near miss: APPROVE filter piped on" 2 "gh api ${EP} --jq '.[]|select(.state==\"APPROVE\")' | jq ."
+check "near miss: DELETE with a second command" 2 "gh api -X DELETE ${EP}/5 && gh api user"
+check "near miss: DELETE of the review list" 2 "gh api -X DELETE ${EP}"
+check "still blocked: a read beside tail -f" 2 "gh api ${EP}; tail -f x"
+
 # Approvals — should BLOCK (exit 2)
 check "gh pr review --approve" 2 "gh pr review 1 --approve"
 check "gh pr review -a" 2 "gh pr review 1 -a"

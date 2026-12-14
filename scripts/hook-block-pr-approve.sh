@@ -153,6 +153,180 @@ is_pending_review_segment() {
   jq -se 'length == 1 and (.[0] | type == "object" and (has("event") | not))' "${path}" >/dev/null 2>&1
 }
 
+# Early allow (#858, #930): the WHOLE command is exact read shapes, or one pending-review DELETE.
+
+# Words in AW, kinds in AK: 0 bare, 1 quoted, 2 `;` or `&&`, 3 a 2>/dev/null or 2>&1. Other bytes fail.
+allow_tokenize() {
+  local s="$1" n i=0 c word="" inword=0 rest span
+  n=${#s}
+  AW=()
+  AK=()
+  while ((i < n)); do
+    c="${s:i:1}"
+    rest="${s:i}"
+    if [[ "${c}" == " " || "${c}" == ";" ]]; then
+      if ((inword)); then
+        AW+=("${word}")
+        AK+=(0)
+        word="" inword=0
+      fi
+      if [[ "${c}" == ";" ]]; then
+        AW+=(";")
+        AK+=(2)
+      fi
+    elif ((inword)) && [[ "${c}" == [A-Za-z0-9_./:=@,+-] ]]; then
+      word+="${c}"
+    elif ((inword)); then
+      return 1
+    elif [[ "${c}" == "'" ]]; then
+      rest="${s:i+1}"
+      [[ "${rest}" == *"'"* ]] || return 1
+      span="${rest%%"'"*}"
+      i=$((i + ${#span} + 2))
+      [[ "${s:i:1}" == "" || "${s:i:1}" == " " || "${s:i:1}" == ";" ]] || return 1
+      AW+=("${span}")
+      AK+=(1)
+      continue
+    elif [[ "${rest}" == "&& "* ]]; then
+      AW+=("&&")
+      AK+=(2)
+      i=$((i + 1))
+    elif [[ "${rest}" =~ ^(2\>/dev/null|2\>\&1)($|[ \;]) ]]; then
+      AW+=("${BASH_REMATCH[1]}")
+      AK+=(3)
+      i=$((i + ${#BASH_REMATCH[1]} - 1))
+    elif [[ "${c}" == [A-Za-z0-9_./:=@,+-] ]]; then
+      word="${c}" inword=1
+    else
+      return 1
+    fi
+    i=$((i + 1))
+  done
+  if ((inword)); then
+    AW+=("${word}")
+    AK+=(0)
+  fi
+  return 0
+}
+
+# Owner and repo from [A-Za-z0-9_.-], but never only dots: `.` or `..` would change the path.
+AL_OR='([A-Za-z0-9_.-]*[A-Za-z0-9_-][A-Za-z0-9_.-]*)'
+AL_REVIEWS="^/?repos/${AL_OR}/${AL_OR}/pulls/[0-9]+/reviews"
+
+# A --jq/-q filter: any single-quoted text, or a bare word that is not a flag.
+al_filter_ok() {
+  (($2 == 1)) && return 0
+  (($2 == 0)) && [[ "$1" != -* && -n "$1" ]] && return 0
+  return 1
+}
+
+# One simple command in SW/SK (no separators, no redirection): 0 only for an allowlisted read shape.
+al_read_segment() {
+  local i=2 n=${#SW[@]} eps=0 k
+  [[ "${SW[0]:-}" == "gh" ]] && ((SK[0] == 0)) || return 1
+  if [[ "${SW[1]:-}" == "api" ]] && ((SK[1] == 0)); then
+    if [[ "${SW[2]:-}" == "user" ]] && ((SK[2] == 0)); then
+      ((n == 3)) && return 0
+      ((n == 5)) && [[ "${SW[3]}" == "--jq" || "${SW[3]}" == "-q" ]] && ((SK[3] == 0)) && al_filter_ok "${SW[4]}" "${SK[4]}" && return 0
+      return 1
+    fi
+    while ((i < n)); do
+      k="${SK[i]}"
+      case "${SW[i]}" in
+        --paginate | --slurp) ((k == 0)) || return 1 ;;
+        --jq | -q)
+          ((k == 0 && i + 1 < n)) || return 1
+          i=$((i + 1))
+          al_filter_ok "${SW[i]}" "${SK[i]}" || return 1
+          ;;
+        -H)
+          ((k == 0 && i + 1 < n)) || return 1
+          i=$((i + 1))
+          [[ "${SW[i]}" =~ ^(Accept:\ ?application/[A-Za-z0-9.+-]+|X-GitHub-Api-Version:\ ?[0-9]{4}-[0-9]{2}-[0-9]{2})$ ]] || return 1
+          ;;
+        -X | --method)
+          ((k == 0 && i + 1 < n)) || return 1
+          i=$((i + 1))
+          [[ "${SW[i]}" == "GET" ]] && ((SK[i] == 0)) || return 1
+          ;;
+        *)
+          ((k == 0)) || return 1
+          [[ "${SW[i]}" =~ ${AL_REVIEWS}(/[0-9]+(/comments)?)?$ ]] || return 1
+          eps=$((eps + 1))
+          ;;
+      esac
+      i=$((i + 1))
+    done
+    ((eps == 1)) && return 0
+    return 1
+  fi
+  [[ "${SW[1]:-}" == "pr" && ("${SW[2]:-}" == "view" || "${SW[2]:-}" == "checks") ]] || return 1
+  [[ "${SW[3]:-}" =~ ^[0-9]+$ ]] || return 1
+  local verb="${SW[2]}" json=0 repo=0 jqf=0
+  for ((k = 1; k < 4; k++)); do ((SK[k] == 0)) || return 1; done
+  i=4
+  while ((i < n)); do
+    ((SK[i] == 0 && i + 1 < n)) || return 1
+    case "${SW[i]}" in
+      -R | --repo)
+        [[ "${SW[i + 1]}" =~ ^${AL_OR}/${AL_OR}$ ]] && ((SK[i + 1] == 0 && repo == 0)) || return 1
+        repo=1
+        ;;
+      --json)
+        [[ "${verb}" == "view" && "${SW[i + 1]}" =~ ^[A-Za-z][A-Za-z0-9,]*$ ]] && ((SK[i + 1] == 0 && json == 0)) || return 1
+        json=1
+        ;;
+      --jq | -q)
+        [[ "${verb}" == "view" ]] && ((jqf == 0)) && al_filter_ok "${SW[i + 1]}" "${SK[i + 1]}" || return 1
+        jqf=1
+        ;;
+      *) return 1 ;;
+    esac
+    i=$((i + 2))
+  done
+  [[ "${verb}" == "checks" ]] && return 0
+  ((json == 1)) && return 0
+  return 1
+}
+
+# 0 only if the whole command is allowlisted. Every other path returns 1, and main's checks then decide.
+is_allowlisted() {
+  local LC_ALL=C t k
+  ((${#cmd} <= 4000)) || return 1
+  # Printable ASCII only: no newline, tab, control or non-ASCII byte. The tokenizer limits the rest.
+  [[ "${cmd}" != *[^\ -~]* ]] || return 1
+  allow_tokenize "${cmd}" || return 1
+  ((${#AW[@]} > 0)) || return 1
+  # The DELETE of a pending review: exactly these five bare words, nothing else in the command.
+  if [[ "${AW[2]:-}" == "-X" || "${AW[2]:-}" == "--method" ]] && [[ "${AW[3]:-}" == "DELETE" ]]; then
+    ((${#AW[@]} == 5)) && [[ "${AK[*]}" == "0 0 0 0 0" && "${AW[0]} ${AW[1]}" == "gh api" ]] || return 1
+    [[ "${AW[4]}" =~ ${AL_REVIEWS}/[0-9]+$ ]] && return 0
+    return 1
+  fi
+  SW=()
+  SK=()
+  for ((t = 0; t <= ${#AW[@]}; t++)); do
+    if ((t < ${#AW[@]})) && ((AK[t] != 2)); then
+      SW+=("${AW[t]}")
+      SK+=("${AK[t]}")
+      continue
+    fi
+    # A redirection only as the last word of a simple command.
+    if ((${#SK[@]} > 0)) && ((SK[${#SK[@]} - 1] == 3)); then
+      unset 'SW[${#SW[@]}-1]' 'SK[${#SK[@]}-1]'
+    fi
+    ((${#SW[@]} > 0)) || return 1
+    for k in "${SK[@]}"; do ((k != 3)) || return 1; done
+    al_read_segment || return 1
+    SW=()
+    SK=()
+  done
+  return 0
+}
+
+# A subshell: an unset-variable error inside exits it non-zero, so it falls through to main's checks.
+if (is_allowlisted); then exit 0; fi
+
 # 1. gh pr review with --approve, -a, or a short-flag cluster holding a.
 if grep -qE '(^|[^[:alnum:]_-])pr[[:space:]]+review([[:space:]]|$)' <<<"${cmd}"; then
   if grep -qE '(^|[[:space:]])(--approve(=|[[:space:]]|$)|-[[:alpha:]]*a[[:alpha:]]*([[:space:]]|=|$))' <<<"${cmd}"; then
@@ -175,7 +349,7 @@ if grep -qE 'pulls/[^/[:space:]]+/reviews' <<<"${cmd}"; then
     rest=$(printf '%s\n' "${rest}" | sed -E "${json_fields}" | sed -E "${json_fields}")
   fi
   if grep -qE '(^|[[:space:]])(-[fFdX]|--(field|raw-field|input|method|data|data-raw|data-binary|json|request)([[:space:]]|=|$))|(^|[[:space:]])-[fFdX][^[:space:]]' <<<"${rest}"; then
-    is_pending_review_create || block "a write to a pull request reviews endpoint"
+    is_pending_review_create || block "a write to a pull request reviews endpoint; a pending review goes in --input <absolute JSON path>, no event"
   fi
 fi
 

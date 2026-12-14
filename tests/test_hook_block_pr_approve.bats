@@ -295,6 +295,61 @@ run_hook_cwd() {
   [ "${status}" -eq 0 ]
 }
 
+# --- early allow: whole-command shapes (#858, #930) ---------------------------
+# More near misses: test_hook_block_pr_approve_diff.bats.
+
+@test "allowlist: a reviews read whose filter names APPROVE passes" {
+  run run_hook "gh api repos/o/r/pulls/1/reviews --jq '.[] | select(.state==\"APPROVE\")'"
+  [ "${status}" -eq 0 ]
+}
+
+@test "allowlist: reviews reads beside gh pr view, gh pr checks and gh api user pass" {
+  run run_hook "gh pr checks 1 -R o/r; gh api -X GET repos/o/r/pulls/1/reviews/5/comments -q '.[] | \"approve\"' 2>/dev/null && gh api user --jq .login"
+  [ "${status}" -eq 0 ]
+  run run_hook "gh pr view 1 --repo o/r --json reviews --jq '.reviews[]|select(.state==\"APPROVE\")' && gh api --paginate repos/o/r/pulls/1/reviews"
+  [ "${status}" -eq 0 ]
+}
+
+@test "allowlist: the exact DELETE of a pending review passes" {
+  run run_hook 'gh api -X DELETE repos/o/r/pulls/7/reviews/123'
+  [ "${status}" -eq 0 ]
+  run run_hook 'gh api --method DELETE /repos/o/r/pulls/7/reviews/123'
+  [ "${status}" -eq 0 ]
+}
+
+@test "known-bad: a DELETE with any other word, or of reviews itself, blocks" {
+  run run_hook 'gh api -X DELETE repos/o/r/pulls/7/reviews/123 2>&1'
+  [ "${status}" -eq 2 ]
+  run run_hook 'gh api -X DELETE repos/o/r/pulls/7/reviews/123; gh api user'
+  [ "${status}" -eq 2 ]
+  run run_hook 'gh api -X DELETE repos/o/r/pulls/7/reviews'
+  [ "${status}" -eq 2 ]
+  run run_hook 'gh api -X DELETE repos/o/../pulls/7/reviews/123'
+  [ "${status}" -eq 2 ]
+}
+
+@test "known-bad: an APPROVE filter outside the exact shape still blocks" {
+  local f=".[] | select(.state==\"APPROVE\")"
+  for c in "gh api repos/o/r/pulls/1/reviews --jq '${f}' >/x/run.sh" \
+    "gh api repos/o/r/pulls/1/reviews --jq '${f}' | sh" \
+    "gh api repos/o/r/pulls/1/reviews --jq '${f}'; tail -f x" \
+    "gh api repos/o/r/pulls/1/reviews --jq x'${f}'" \
+    "/opt/homebrew/bin/gh api repos/o/r/pulls/1/reviews --jq '${f}'" \
+    "X=1 gh api repos/o/r/pulls/1/reviews --jq '${f}'" \
+    "gh api repos/o/r/pulls/1/reviews/9/events --jq '${f}'" \
+    "gh api repos/./r/pulls/1/reviews --jq '${f}'" \
+    "gh api -iX GET repos/o/r/pulls/1/reviews --jq '${f}'"; do
+    run run_hook "${c}"
+    [ "${status}" -eq 2 ]
+  done
+}
+
+@test "the field-form block names the --input form" {
+  run run_hook 'gh api -X POST repos/o/r/pulls/7/reviews -f commit_id=abc -F body=x'
+  [ "${status}" -eq 2 ]
+  [[ "${output}" == *"--input <absolute JSON path>"* ]]
+}
+
 @test "known-bad: unparseable hook input blocks, it does not fail open" {
   run bash -c 'printf "not json" | bash "$1"' _ "${HOOK}"
   [ "${status}" -eq 2 ]

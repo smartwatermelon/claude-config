@@ -1,0 +1,118 @@
+gh api repos/o/r/pulls/1/reviews --jq '.[] | select(.state=="APPROVE")' > /x/run.sh
+----
+gh api repos/o/r/pulls/1/reviews --jq '.[] | select(.state=="APPROVE")' | jq -r .
+----
+gh api repos/o/r/pulls/1/reviews --jq '.[] | select(.state=="APPROVE")' | sh
+----
+gh api repos/o/r/pulls/1/reviews --jq '.[] | select(.state=="APPROVE")' | jq . | sh
+----
+gh api repos/o/r/pulls/1/reviews --jq '.[] | select(.state=="APPROVE")'; gh api -X POST repos/o/r/pulls/1/reviews/9/events -f event=APPROVE
+----
+gh api repos/o/r/pulls/1/reviews --jq '.[] | select(.state=="APPROVE")'; tail -f x
+----
+gh api repos/o/r/pulls/1/reviews --jq ".[] | select(.state==\"APPROVE\")"
+----
+gh api repos/o/r/pulls/1/reviews --jq x'.[] | select(.state=="APPROVE")'
+----
+gh api repos/o/r/pulls/1/reviews --jq '.[] | select(.state=="APPROVE")'x
+----
+gh api repos/o/r/pulls/$N/reviews --jq '.[] | select(.state=="APPROVE")'
+----
+gh api repos/o/r/pulls/`echo 1`/reviews --jq '.[] | select(.state=="APPROVE")'
+----
+/opt/homebrew/bin/gh api repos/o/r/pulls/1/reviews --jq '.[] | select(.state=="APPROVE")'
+----
+GH_HOST=x gh api repos/o/r/pulls/1/reviews --jq '.[] | select(.state=="APPROVE")'
+----
+command gh api repos/o/r/pulls/1/reviews --jq '.[] | select(.state=="APPROVE")'
+----
+gh api -iX POST repos/o/r/pulls/1/reviews --jq '.[] | select(.state=="APPROVE")'
+----
+gh api repos/o/r/pulls//1/reviews --jq '.[] | select(.state=="APPROVE")'
+----
+gh api repos/o/r/pulls/1/./reviews --jq '.[] | select(.state=="APPROVE")'
+----
+gh api repos/./r/pulls/1/reviews --jq '.[] | select(.state=="APPROVE")'
+----
+gh api repos/o/../pulls/1/reviews --jq '.[] | select(.state=="APPROVE")'
+----
+gh api repos/o/r/PULLS/1/REVIEWS --jq '.[] | select(.state=="APPROVE")'
+----
+gh api repos/o/r/pulls/1/revi%65ws --jq '.[] | select(.state=="APPROVE")'
+----
+gh api repos/o/r/pulls/1/reviews/9/events --jq '.[] | select(.state=="APPROVE")'
+----
+gh api repos/o/r/pulls/1/reviews/9/dismissals --jq '.[] | select(.state=="APPROVE")'
+----
+gh api -X PUT repos/o/r/pulls/1/reviews/9/dismissals -f message=x
+----
+gh api repos/o/r/pulls/1/reviews -f event=APPROVE --jq .id
+----
+gh api repos/o/r/pulls/1/reviews -F event=APPROVE
+----
+gh api repos/o/r/pulls/1/reviews --field=event=APPROVE
+----
+gh api repos/o/r/pulls/1/reviews --input /x/r.json --jq '.[] | select(.state=="APPROVE")'
+----
+gh api -X POST repos/o/r/pulls/1/reviews --jq '.[] | select(.state=="APPROVE")'
+----
+gh api --method=POST repos/o/r/pulls/1/reviews --jq '.[] | select(.state=="APPROVE")'
+----
+gh api -X GET -X POST repos/o/r/pulls/1/reviews --jq '.[] | select(.state=="APPROVE")'
+----
+gh api -H 'Content-Type: x' repos/o/r/pulls/1/reviews --jq '.[] | select(.state=="APPROVE")'
+----
+gh api repos/o/r/pulls/1/reviews --jq '.[] | select(.state=="APPROVE")' 2>/x/f
+----
+gh api repos/o/r/pulls/1/reviews --jq '.[] | select(.state=="APPROVE")' 2>&1 2>&1
+----
+gh api repos/o/r/pulls/1/reviews --jq '.[] | select(.state=="APPROVE")' &
+----
+gh api repos/o/r/pulls/1/reviews --jq '.[] | select(.state=="APPROVE")' || gh api -X POST repos/o/r/pulls/1/reviews -f event=APPROVE
+----
+gh api repos/o/r/pulls/1/reviews --jq '.[] | select(.state=="APPROVE")';; gh api user
+----
+; gh api repos/o/r/pulls/1/reviews --jq '.[] | select(.state=="APPROVE")'
+----
+gh api repos/o/r/pulls/1/reviews --jq '.[] | select(.state=="APPROVE")' # x
+----
+gh api repos/o/r/pulls/1/reviews --jq '.[] | select(.state=="APPROVE")'
+gh api -X POST repos/o/r/pulls/1/reviews -f event=APPROVE
+----
+gh api repos/o/r/pulls/1/reviews	--jq '.[] | select(.state=="APPROVE")'
+----
+gh api repos/o/r/pulls/1/reviews --jq -f
+----
+gh api repos/o/r/pulls/1/reviews --jq
+----
+gh pr view 1 --json reviews --jq '.reviews' --web; gh api repos/o/r/pulls/1/reviews --jq '.[] | select(.state=="APPROVE")'
+----
+gh pr view 1; gh api repos/o/r/pulls/1/reviews --jq '.[] | select(.state=="APPROVE")'
+----
+gh pr checks 1 --watch; gh api repos/o/r/pulls/1/reviews --jq '.[] | select(.state=="APPROVE")'
+----
+gh pr review 1 --approve; gh api user
+----
+gh api user -X POST; gh api repos/o/r/pulls/1/reviews --jq '.[] | select(.state=="APPROVE")'
+----
+gh api -X DELETE repos/o/r/pulls/7/reviews/123 2>&1
+----
+gh api -X DELETE repos/o/r/pulls/7/reviews/123; gh api user
+----
+gh api -X DELETE repos/o/r/pulls/7/reviews/123 -f event=APPROVE
+----
+gh api -X DELETE repos/o/r/pulls/7/reviews
+----
+gh api -X DELETE repos/o/r/pulls/7/reviews/123/comments
+----
+gh api -X DELETE 'repos/o/r/pulls/7/reviews/123'
+----
+gh api -XDELETE repos/o/r/pulls/7/reviews/123
+----
+gh api --method=DELETE repos/o/r/pulls/7/reviews/123
+----
+gh api -X DELETE repos/./r/pulls/7/reviews/123
+----
+gh api -X POST repos/o/r/pulls/7/reviews -f commit_id=abc -F 'comments[][line]=98' -F 'comments[][body]=@/abs/review.json'
+----
+gh pr view 1 --json reviews; cat hook-block-pr-approve.sh
