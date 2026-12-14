@@ -355,7 +355,8 @@ gh_more_re="${_sep}${_wrap}${_path}gh[[:space:]]+(-[^[:space:]]+[[:space:]]+${_o
 # `-f body=`, `-fbody=`, `--field body=`, `--field=body=`, `--raw-field body=`,
 # with the key=value optionally quoted. The leading space keeps `nobody=` and
 # the like out; the value runs to the next space.
-_api_body_re="[[:space:]](-f|-F|--field|--raw-field)(=|[[:space:]]+)?[\"']?body=[^[:space:]]*"
+# comments[][body] is a review's inline comment, sent in field form (#930).
+_api_body_re="[[:space:]](-f|-F|--field|--raw-field)(=|[[:space:]]+)?[\"']?(comments\[\]\[body\]|body)=[^[:space:]]*"
 
 # A GraphQL mutation that sets a body argument (addComment, addPullRequestReview
 # and friends) carries text in the query or a variable (_verify_gql_body).
@@ -1308,7 +1309,7 @@ _gql_has_body() {
 # are what gets posted. `-f/--raw-field` never expands `@`, so `-f body=@/x`
 # posts the literal string and is inline text like any other value.
 _verify_api_segment() {
-  local seg="$1" surface="API body" m flag val matches cap_kind
+  local seg="$1" surface="API body" m flag val matches cap_kind kind
   # GraphQL names its target by node id, so it has no route and is never exempt.
   if _gql_has_body "${seg}"; then
     _verify_gql_body "${seg}"
@@ -1324,7 +1325,13 @@ _verify_api_segment() {
   while IFS= read -r m; do
     [[ -n "${m}" ]] || continue
     flag="$(printf '%s\n' "${m}" | sed -E 's/^[[:space:]]*(--raw-field|--field|-f|-F).*/\1/')"
-    val="${m#*body=}"
+    kind="${cap_kind}"
+    if [[ "${m}" == *"comments[][body]="* ]]; then
+      val="${m#*comments\[\]\[body\]=}"
+      _api_review_create "${seg}" && kind="line-comment"
+    else
+      val="${m#*body=}"
+    fi
     val="${val//\"/}"
     val="${val//\'/}"
     case "${flag}" in
@@ -1333,7 +1340,7 @@ _verify_api_segment() {
     esac
     [[ "${val}" == @* ]] ||
       _deny "text given inline; only -F body=@<absolute path> can be verified" "${surface}"
-    _verify_path "${val#@}" "${surface}" "${cap_kind}"
+    _verify_path "${val#@}" "${surface}" "${kind}"
   done <<<"${matches}"
 }
 
@@ -1529,6 +1536,11 @@ _api_endpoints() {
 _api_pending_review() {
   local flat="${1//[\"\'\\]/}"
   [[ "${flat}" != *event* && "${flat}" != *[\$\`]* ]] || return 1
+  grep -qE '/pulls/[0-9]+/reviews/?([?]|$)' < <(_api_endpoints "$1")
+}
+
+# 0 if the endpoint creates a review (.../pulls/N/reviews), whatever its event: its comments[] are line comments.
+_api_review_create() {
   grep -qE '/pulls/[0-9]+/reviews/?([?]|$)' < <(_api_endpoints "$1")
 }
 
@@ -1940,7 +1952,7 @@ _input_tmpdir() {
 
 # gh api --input: every JSON "body" key is matched by hash, as -F body=@file is. A pending review: lint only.
 _verify_api_input() {
-  local seg="$1" surface="API --input body" path cap_kind exempt=0 p n=0 out bodies
+  local seg="$1" surface="API --input body" path cap_kind kind exempt=0 p n=0 out bodies
   path="$(_extract_path "${seg}" '--input')"
   if [[ "${seg}" == *graphql* ]]; then
     # A GraphQL body passes only in the inline form _verify_gql_body reads; through --input it never passes.
@@ -1982,15 +1994,20 @@ _verify_api_input() {
     [[ -n "${p}" ]] || continue
     n=$((n + 1))
     out="${_INPUT_TMP}/body-${n}"
+    # An inline comment of a review (comments[N].body) is a line comment; the review's own body is not.
+    kind="${cap_kind}"
+    if [[ "${p}" =~ ^\[\"comments\",[0-9]+,\"body\"\]$ ]] && _api_review_create "${seg}"; then
+      kind="line-comment"
+    fi
     if ! jq -e -j --argjson p "${p}" 'getpath($p) | strings' "${path}" >"${out}" 2>/dev/null; then
       ((exempt)) && continue
       _deny "a body in ${path} is not a string, so it cannot be verified" "${surface}"
     fi
     if ((exempt)); then
-      [[ -x "${SCRIPT_DIR}/gate-lint.sh" ]] && { "${SCRIPT_DIR}/gate-lint.sh" --mode warn "${cap_kind}" "${out}" >&2 || true; }
+      [[ -x "${SCRIPT_DIR}/gate-lint.sh" ]] && { "${SCRIPT_DIR}/gate-lint.sh" --mode warn "${kind}" "${out}" >&2 || true; }
       continue
     fi
-    _verify_path "${out}" "${surface}" "${cap_kind}"
+    _verify_path "${out}" "${surface}" "${kind}"
   done <<<"${bodies}"
   return 0
 }

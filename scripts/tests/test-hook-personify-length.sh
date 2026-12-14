@@ -120,6 +120,27 @@ _case "gh api issues/N/comments: 200 is over pr-comment" 2 "pr-comment body: 200
   "gh api repos/twistedmelonman/y/issues/5/comments -F body=@${B200}"
 _case "gh api, neither path: checked as pr-comment" 2 "pr-comment body: 200/140" \
   "gh api user/x -F body=@${B200}"
+# A review's inline comments (comments[].body) are line comments; its own body is a pr-comment (#930).
+RV="repos/twistedmelonman/y/pulls/5/reviews"
+_review_json() { jq -n --rawfile b "$1" --rawfile c "$2" '{commit_id: "abc", body: $b, comments: [{path: "a", line: 1, body: $c}]}' >"$3"; }
+J_C200="${TMP}/review-c200.json"
+J_C300="${TMP}/review-c300.json"
+J_B200="${TMP}/review-b200.json"
+_review_json "${SHORT}" "${B200}" "${J_C200}"
+_review_json "${SHORT}" "${B300}" "${J_C300}"
+_review_json "${B200}" "${SHORT}" "${J_B200}"
+_case "pending review --input: a 200-char inline comment passes as line-comment" 0 "" \
+  "gh api -X POST ${RV} --input ${J_C200}"
+_case "pending review --input: a 300-char inline comment is over line-comment" 2 "line-comment body: 300/280" \
+  "gh api -X POST ${RV} --input ${J_C300}"
+_case "pending review --input: a 200-char review body is still over pr-comment" 2 "pr-comment body: 200/140" \
+  "gh api -X POST ${RV} --input ${J_B200}"
+_case "pending review fields: a 200-char inline comment passes as line-comment" 0 "" \
+  "gh api -X POST ${RV} -f commit_id=abc -F 'comments[][path]=a' -F 'comments[][line]=1' -F 'comments[][body]=@${B200}'"
+_case "pending review fields: a 300-char inline comment is over line-comment" 2 "line-comment body: 300/280" \
+  "gh api -X POST ${RV} -f commit_id=abc -F 'comments[][path]=a' -F 'comments[][line]=1' -F 'comments[][body]=@${B300}'"
+_case "pending review fields: an inline comment given inline is denied" 2 "text given inline" \
+  "gh api -X POST ${RV} -f commit_id=abc -f 'comments[][body]=looks fine'"
 PB="${TMP}/pulls/1/comments/b200"
 mkdir -p "${PB%/*}"
 cp "${B200}" "${PB}"

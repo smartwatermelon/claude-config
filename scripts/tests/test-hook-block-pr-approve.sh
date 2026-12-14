@@ -48,10 +48,13 @@ check "REST: lowercase event=approve" 2 "gh api ${EP} -f event=approve"
 check "REST: --field event=APPROVE" 2 "gh api ${EP} --field event=APPROVE"
 check "REST: submit events endpoint with APPROVE" 2 "gh api ${EP}/7/events -f event=APPROVE"
 check "REST: event=APPROVED still blocked as a write" 2 "gh api ${EP} -f event=APPROVED"
-check "REST: APPROVED filter does not hide a write" 2 "gh api ${EP} -X POST -f body=x --jq 'select(.state==\"APPROVED\")'"
+check "REST: APPROVED filter does not hide a write" 2 "gh api ${EP} -X POST -f event=COMMENT --jq 'select(.state==\"APPROVED\")'"
 
-# Writes whose event the hook cannot see — should BLOCK (exit 2)
-check "REST: -X POST -f body" 2 "gh api ${EP} -X POST -f body=x"
+# A create with no event stays PENDING; field form passes like --input (#930).
+check "REST: -X POST -f body, no event: pending" 0 "gh api ${EP} -X POST -f body=x"
+
+# Writes with an event, or whose event the hook cannot see — should BLOCK (exit 2)
+check "REST: -X POST -f body with an event" 2 "gh api ${EP} -X POST -f body=x -f event=COMMENT"
 check "REST: -F event from file" 2 "gh api ${EP} -F event=@/tmp/ev"
 check "REST: write alongside a gh --json read" 2 "gh api ${EP} -f body=x; gh pr view 1 --json title"
 check "curl: --json inline body" 2 "curl -X POST https://api.github.com/${EP} --json '{\"body\":\"x\"}'"
