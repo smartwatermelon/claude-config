@@ -58,7 +58,7 @@ policy() {
 
 @test "the ruleset repos merge on Andrew's GitHub review" {
   local r
-  for r in claude-config dotfiles github-workflows claude-wrapper projectinsomnia crazy-larry; do
+  for r in claude-config dotfiles github-workflows claude-wrapper projectinsomnia crazy-larry personify; do
     policy "smartwatermelon/${r}" twistedmelonman
     [[ "${status}" -eq 0 ]]
     [[ "${output}" == review$'\t'*$'\t'repo=smartwatermelon/${r} ]]
