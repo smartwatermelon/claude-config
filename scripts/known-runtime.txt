@@ -47,6 +47,7 @@ seed-admin
 ssh
 child-logs
 rm-guard
+remote
 # Files
 .claude.json
 .DS_Store
