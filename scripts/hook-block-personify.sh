@@ -356,7 +356,8 @@ gh_more_re="${_sep}${_wrap}${_path}gh[[:space:]]+(-[^[:space:]]+[[:space:]]+${_o
 # with the key=value optionally quoted. The leading space keeps `nobody=` and
 # the like out; the value runs to the next space.
 # comments[][body] is a review's inline comment, sent in field form (#930).
-_api_body_re="[[:space:]](-f|-F|--field|--raw-field)(=|[[:space:]]+)?[\"']?(comments\[\]\[body\]|body)=[^[:space:]]*"
+# The key may be quoted on its own ('body'=x), as the PR-approve hook accepts.
+_api_body_re="[[:space:]](-f|-F|--field|--raw-field)(=|[[:space:]]+)?[\"']?(comments\[\]\[body\]|body)[\"']?=[^[:space:]]*"
 
 # A GraphQL mutation that sets a body argument (addComment, addPullRequestReview
 # and friends) carries text in the query or a variable (_verify_gql_body).
@@ -1326,14 +1327,13 @@ _verify_api_segment() {
     [[ -n "${m}" ]] || continue
     flag="$(printf '%s\n' "${m}" | sed -E 's/^[[:space:]]*(--raw-field|--field|-f|-F).*/\1/')"
     kind="${cap_kind}"
+    m="${m//[\"\']/}"
     if [[ "${m}" == *"comments[][body]="* ]]; then
       val="${m#*comments\[\]\[body\]=}"
       _api_review_create "${seg}" && kind="line-comment"
     else
       val="${m#*body=}"
     fi
-    val="${val//\"/}"
-    val="${val//\'/}"
     case "${flag}" in
       -F | --field) ;;
       *) _deny "text given inline (${flag} never reads a file); use -F body=@<absolute path>" "${surface}" ;;

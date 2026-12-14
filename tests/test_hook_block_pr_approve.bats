@@ -336,15 +336,18 @@ grep -F -c reviews /x/repro.sh"
 
 # --- APPROVE is denied in every form (#858, #930) -------------------------------
 
-# Every command given must exit 2; the first that does not is named.
+# Every command given must exit 2; the first that does not is named. A case with event=APPROVE also
+# runs as event=COMMENT and as a quote-split APP''ROVE, so the word APPROVE alone cannot block it.
 assert_all_blocked() {
-  local c
+  local c v split="event=APP''ROVE"
   for c in "$@"; do
-    run run_hook "${c}"
-    if [ "${status}" -ne 2 ]; then
-      printf 'not blocked (exit %s): %s\n' "${status}" "${c}" >&2
-      return 1
-    fi
+    for v in "${c}" "${c//event=APPROVE/event=COMMENT}" "${c//event=APPROVE/${split}}"; do
+      run run_hook "${v}"
+      if [ "${status}" -ne 2 ]; then
+        printf 'not blocked (exit %s): %s\n' "${status}" "${v}" >&2
+        return 1
+      fi
+    done
   done
 }
 

@@ -141,6 +141,10 @@ _case "pending review fields: a 300-char inline comment is over line-comment" 2 
   "gh api -X POST ${RV} -f commit_id=abc -F 'comments[][path]=a' -F 'comments[][line]=1' -F 'comments[][body]=@${B300}'"
 _case "pending review fields: an inline comment given inline is denied" 2 "text given inline" \
   "gh api -X POST ${RV} -f commit_id=abc -f 'comments[][body]=looks fine'"
+_case "pending review fields: a key quoted before = is measured" 2 "line-comment body: 300/280" \
+  "gh api -X POST ${RV} -f commit_id=abc -F 'comments[][body]'=@${B300}"
+_case "pending review fields: a quoted body key with inline text is denied" 2 "text given inline" \
+  "gh api -X POST ${RV} -f commit_id=abc -f 'body'=x"
 PB="${TMP}/pulls/1/comments/b200"
 mkdir -p "${PB%/*}"
 cp "${B200}" "${PB}"
