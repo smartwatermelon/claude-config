@@ -5,9 +5,20 @@
     ]
   },
   "permissions": {
-    "allow": ["Bash(gitleaks version)"]
+    "allow": [
+      "Bash(gitleaks version)"
+    ]
   },
   "enabledPlugins": {
-    "cloudflare@claude-plugins-official": true
+    "cloudflare@claude-plugins-official": true,
+    "personify@personify": true
+  },
+  "extraKnownMarketplaces": {
+    "personify": {
+      "source": {
+        "repo": "smartwatermelon/personify",
+        "source": "github"
+      }
+    }
   }
 }
