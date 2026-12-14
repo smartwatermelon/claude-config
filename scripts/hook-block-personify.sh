@@ -2078,6 +2078,23 @@ _gate_segment() {
   return 0
 }
 
+# #815: the NAME= strip eats a verb that opens the value's $( or backtick. Deny it; gh api only if the rest can carry text.
+_subst_assign="[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*(\\\$\\(|${bt})[[:space:]]*"
+_joined_flat="$(printf '%s\n' "${_joined}" | tr '\n' ' ')"
+for _re in "${commit_re}" "${ready_re}" "${gh_re}" "${gh_more_re}" "${api_re}"; do
+  _tail="$(grep -oE -- "${_subst_assign}${_re#"${_sep}"}.*" <<<"${_joined_flat}")" || continue
+  if [[ "${_re}" == "${api_re}" ]] && ! _api_is_gated "${_tail}" && ! _api_submits_review "${_tail}" &&
+    ! _gql_marks_ready "${_tail}" && ! grep -qE -- '[[:space:]]--input([[:space:]]|=)' <<<"${_tail}"; then
+    continue
+  fi
+  _suspended && exit 0
+  {
+    echo "🛑 BLOCKED: a git commit or gh text command runs inside \$( ) or backticks in a NAME= assignment; the gate cannot check it"
+    echo '  Run it as a plain command with -F <absolute file> (or --body-file), then read its output in a separate command.'
+  } >&2
+  exit 2
+done
+
 pieces="$(_segments)"
 starts="$(_segment_starts)"
 # Gating still reads _segments. If the flagged pieces ever differ from it, no piece starts a command (fail closed).
