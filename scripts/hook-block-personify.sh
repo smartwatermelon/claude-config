@@ -2092,7 +2092,14 @@ _gate_segment() {
 _subst_assign="[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*(\\\$\\(|${bt})[[:space:]]*"
 _joined_flat="$(printf '%s\n' "${_joined}" | tr '\n' ' ')"
 for _re in "${commit_re}" "${ready_re}" "${gh_re}" "${gh_more_re}" "${api_re}"; do
-  _tail="$(grep -oE -- "${_subst_assign}${_re#"${_sep}"}.*" <<<"${_joined_flat}")" || continue
+  _rc=0
+  _tail="$(grep -oE -- "${_subst_assign}${_re#"${_sep}"}.*" <<<"${_joined_flat}")" || _rc=$?
+  # 1 is no match; above 1 is a grep error, which must not skip the check.
+  if ((_rc > 1)); then
+    echo "🛑 BLOCKED: the #815 substitution check failed (grep exit ${_rc}); the gate cannot tell if a gated verb runs here" >&2
+    exit 2
+  fi
+  ((_rc == 0)) || continue
   if [[ "${_re}" == "${api_re}" ]] && ! _api_is_gated "${_tail}" && ! _api_submits_review "${_tail}" &&
     ! _gql_marks_ready "${_tail}" && ! grep -qE -- '[[:space:]]--input([[:space:]]|=)' <<<"${_tail}"; then
     continue
