@@ -208,7 +208,7 @@ _drop_reviewed() {
   for dir in tests scripts/tests hooks/tests test-pre-merge-review.sh; do
     [ -e "${REPO_ROOT}/${dir}" ]
   done
-  hits="$(grep -rnE '(REPO_ROOT|REPO_DIR|BATS_TEST_DIRNAME|SCRIPT_DIR|PROJECT_ROOT)\}?/[^ "]*\.md|(\.\./)+[^ "]*\.md' \
+  hits="$(grep -rnE '(REPO_ROOT|REPO_DIR|BATS_TEST_DIRNAME|SCRIPT_DIR|PROJECT_ROOT)\}?"?/[^ "]*\.md|find [^|]*-name .\*\.md|(\.\./)+[^ "]*\.md' \
     "${REPO_ROOT}/tests" "${REPO_ROOT}/scripts/tests" "${REPO_ROOT}/hooks/tests" "${REPO_ROOT}/test-pre-merge-review.sh" \
     | grep -v '/tests/test_ci_tests_scope\.bats:' \
     | grep -vE ':[0-9]+:[[:space:]]*#' || true)"
