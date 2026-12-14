@@ -437,8 +437,8 @@ if grep -qE '(^|[^[:alnum:]_-])pr[[:space:]]+review([[:space:]]|$)' <<<"${cmd}";
 fi
 
 # 2. REST reviews endpoint: reads pass; else the whole command is checked and only a pending create or delete passes.
-# Quotes and backslashes are dropped first, so "rev""iews" still counts as the endpoint.
-if grep -qE 'pulls/[^/[:space:]]+/reviews' <<<"${cmd//[\"\'\\]/}" && ! reads_only "${cmd}" 0; then
+# Quotes, backslashes and $ are dropped first, so "rev""iews" or rev$'i'ews still counts as the endpoint.
+if grep -qE 'pulls/[^/[:space:]]+/reviews' <<<"${cmd//[\"\'\\\$]/}" && ! reads_only "${cmd}" 0; then
   has_approve "${cmd}" && block "a review event of APPROVE"
   has_write_flag "${cmd}" && { is_pending_review_write || block "a write to a pull request reviews endpoint" pending; }
 fi
