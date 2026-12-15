@@ -763,7 +763,9 @@ ARBITER_MODEL_ARGS=(--model "${ARBITER_MODEL}")
 
 # Read-only tools. Shared by the arbiter and codebase mode (#681).
 # No MCP: run_claude_cli adds --strict-mcp-config.
-READONLY_TOOL_ARGS=(--tools "Read,Grep,Glob" --allowedTools "Read,Grep,Glob")
+# --settings: Read/Grep/Glob refuse paths outside cwd and --add-dir dirs (#684; probed on CLI 2.1.348).
+REVIEW_READ_BLOCK_SETTINGS='{"permissions":{"blockReadsOutsideWorkingDirectories":true}}'
+READONLY_TOOL_ARGS=(--tools "Read,Grep,Glob" --allowedTools "Read,Grep,Glob" --settings "${REVIEW_READ_BLOCK_SETTINGS}")
 
 # --- Reviewer agent selection ---
 # Pinned to a fully-qualified plugin:agent name (git config review.codeReviewerAgent
@@ -2498,13 +2500,16 @@ invoke_agent() {
   # No tools by default. invoke_agent_readonly (below) is the only caller
   # that sets INVOKE_AGENT_READONLY; see the comment there for why.
   local -a tool_args=(--tools "")
+  local _agent_cwd="${PWD}"
   if [[ -n "${INVOKE_AGENT_READONLY:-}" ]]; then
     tool_args=("${READONLY_TOOL_ARGS[@]}")
+    # The read block is relative to the cwd at launch, so start at the repo top level (#684).
+    _agent_cwd=$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)
   fi
   # The arbiter answers its own schema (claude-config#799); see invoke_agent_arbiter.
   local schema="${REVIEW_JSON_SCHEMA}"
   [[ -z "${INVOKE_AGENT_ARBITER:-}" ]] || schema="${ARBITER_JSON_SCHEMA}"
-  agent_output=$(echo "${prompt}" | run_claude_cli "${TIMEOUT_SECONDS}" --agent "${agent_name}" -p "${model_args[@]}" --output-format json --json-schema "${schema}" "${tool_args[@]}" --no-session-persistence 2>"${_agent_err}") || exit_code=$?
+  agent_output=$(cd "${_agent_cwd}" && echo "${prompt}" | run_claude_cli "${TIMEOUT_SECONDS}" --agent "${agent_name}" -p "${model_args[@]}" --output-format json --json-schema "${schema}" "${tool_args[@]}" --no-session-persistence 2>"${_agent_err}") || exit_code=$?
   _slow_notice_stop
   if [[ -s "${_agent_err}" ]]; then
     cat "${_agent_err}" >&2
@@ -3740,6 +3745,7 @@ _on_review_exit() {
   _ec=$?
   rm -rf "${_chunk_results:-}" 2>/dev/null || true
   rm -f "${_cr_out:-}" "${_ar_out:-}" "${DIFF_TMPFILE:-}" "${_codebase_err:-}" 2>/dev/null || true
+  rmdir "${DIFF_TMPDIR:-}" 2>/dev/null || true
   # An early exit can leave the OpenAI call running; stop it, then wait so its files are closed.
   if [[ -n "${_openai_pid:-}" ]]; then
     kill "${_openai_pid}" 2>/dev/null || true
@@ -4182,11 +4188,14 @@ if [[ "${REVIEW_MODE}" == "codebase" ]]; then
     rm -f "${CODEBASE_CACHE}"
   fi
 
-  # Write diff to temp file so the agent can re-read it via Read tool
-  DIFF_TMPFILE=$(mktemp "${TMPDIR:-/tmp}/codebase-review-diff.XXXXXX")
+  # The diff's own dir is the only one added to the read scope (#684). pwd -P: macOS /var is a symlink.
+  DIFF_TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/codebase-review.XXXXXX")
+  DIFF_TMPDIR=$(cd "${DIFF_TMPDIR}" && pwd -P)
+  DIFF_TMPFILE="${DIFF_TMPDIR}/diff.patch"
   printf '%s\n' "${DIFF}" >"${DIFF_TMPFILE}"
 
-  REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd -L)
+  # Also the reviewer's cwd: the read block is relative to it (#684).
+  REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)
 
   CODEBASE_PROMPT="You are performing a codebase-aware review of a feature branch diff.
 You have full tool access: Read, Grep, Glob. Use them to explore the repository.
@@ -4338,7 +4347,7 @@ no factual claim about external state (style, structure, maintainability)."
   # --output-format json + --json-schema, as in invoke_agent (claude-config#443).
   # Tool use and structured output compose: the reviewer reads files across
   # several turns, then emits the conforming object at the end.
-  CODEBASE_OUTPUT=$(echo "${CODEBASE_PROMPT}" | run_claude_cli "${TIMEOUT_SECONDS}" --agent "adversarial-reviewer" -p "${ADVERSARIAL_MODEL_ARGS[@]}" --output-format json --json-schema "${REVIEW_JSON_SCHEMA}" "${READONLY_TOOL_ARGS[@]}" --no-session-persistence 2>"${_codebase_err}") || codebase_exit=$?
+  CODEBASE_OUTPUT=$(cd "${REPO_ROOT}" && echo "${CODEBASE_PROMPT}" | run_claude_cli "${TIMEOUT_SECONDS}" --agent "adversarial-reviewer" -p "${ADVERSARIAL_MODEL_ARGS[@]}" --output-format json --json-schema "${REVIEW_JSON_SCHEMA}" "${READONLY_TOOL_ARGS[@]}" --add-dir "${DIFF_TMPDIR}" --no-session-persistence 2>"${_codebase_err}") || codebase_exit=$?
   if [[ -s "${_codebase_err}" ]]; then
     cat "${_codebase_err}" >&2
   fi
@@ -4351,6 +4360,7 @@ no factual claim about external state (style, structure, maintainability)."
 
   # Clean up temp file
   rm -f "${DIFF_TMPFILE}"
+  rmdir "${DIFF_TMPDIR}" 2>/dev/null || true
 
   # Handle timeout
   if [[ ${codebase_exit} -eq 124 ]]; then
