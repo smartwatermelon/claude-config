@@ -46,7 +46,7 @@ policy() {
 # --- the decisions ---------------------------------------------------------
 
 @test "everyday repo is exempt" {
-  policy smartwatermelon/dev-env twistedmelonman
+  policy smartwatermelon/scripts twistedmelonman
   [[ "${status}" -eq 0 ]]
   [[ "${output}" == exempt$'\t'* ]]
 }
@@ -58,7 +58,7 @@ policy() {
 
 @test "the ruleset repos merge on Andrew's GitHub review" {
   local r
-  for r in claude-config dotfiles github-workflows claude-wrapper projectinsomnia crazy-larry personify; do
+  for r in claude-config dotfiles github-workflows claude-wrapper projectinsomnia crazy-larry personify dev-env smartwatermelon-marketplace; do
     policy "smartwatermelon/${r}" twistedmelonman
     [[ "${status}" -eq 0 ]]
     [[ "${output}" == review$'\t'*$'\t'repo=smartwatermelon/${r} ]]
@@ -123,13 +123,13 @@ policy() {
 # --- fail closed ------------------------------------------------------------
 
 @test "an unknown author is an error, never exempt" {
-  run "${LOCK}" policy --repo smartwatermelon/dev-env --author ""
+  run "${LOCK}" policy --repo smartwatermelon/scripts --author ""
   [[ "${status}" -ne 0 ]]
 }
 
 @test "no deployed policy is an error" {
   rm "${HOME}/.claude/merge-lock-policy.conf"
-  policy smartwatermelon/dev-env twistedmelonman
+  policy smartwatermelon/scripts twistedmelonman
   [[ "${status}" -ne 0 ]]
   [[ "${output}" != exempt* ]]
 }
@@ -149,7 +149,7 @@ policy() {
 
 @test "policy is read from main while another branch is checked out" {
   git -C "${CC}" checkout -q -b claude/x
-  policy smartwatermelon/dev-env twistedmelonman
+  policy smartwatermelon/scripts twistedmelonman
   [[ "${status}" -eq 0 ]]
   [[ "${output}" == exempt$'\t'* ]]
   policy smartwatermelon/claude-config twistedmelonman
@@ -176,14 +176,14 @@ policy() {
 @test "a checkout with no local main is an error, never exempt" {
   git -C "${CC}" checkout -q -b claude/x
   git -C "${CC}" branch -q -D main
-  policy smartwatermelon/dev-env twistedmelonman
+  policy smartwatermelon/scripts twistedmelonman
   [[ "${status}" -ne 0 ]]
   [[ "${output}" != exempt* ]]
 }
 
 @test "a checkout with another origin is refused" {
   git -C "${CC}" remote set-url origin git@github.com:someone/claude-config.git
-  policy smartwatermelon/dev-env twistedmelonman
+  policy smartwatermelon/scripts twistedmelonman
   [[ "${status}" -ne 0 ]]
 }
 
@@ -193,7 +193,7 @@ policy() {
     git@github-smartwatermelon:smartwatermelon/claude-config \
     git@github-a.b_c-1:smartwatermelon/claude-config.git; do
     git -C "${CC}" remote set-url origin "${u}"
-    policy smartwatermelon/dev-env twistedmelonman
+    policy smartwatermelon/scripts twistedmelonman
     [[ "${status}" -eq 0 ]]
     [[ "${output}" == exempt$'\t'* ]]
   done
@@ -208,7 +208,7 @@ policy() {
     git@gitlab-x:smartwatermelon/claude-config.git \
     git@github-x:smartwatermelon/claude-config.git.evil; do
     git -C "${CC}" remote set-url origin "${u}"
-    policy smartwatermelon/dev-env twistedmelonman
+    policy smartwatermelon/scripts twistedmelonman
     [[ "${status}" -ne 0 ]]
   done
 }
@@ -223,21 +223,21 @@ policy() {
 
 @test "an origin on another host is refused" {
   git -C "${CC}" remote set-url origin git@evil.example:smartwatermelon/claude-config.git
-  policy smartwatermelon/dev-env twistedmelonman
+  policy smartwatermelon/scripts twistedmelonman
   [[ "${status}" -ne 0 ]]
 }
 
 @test "an https origin is accepted" {
   git -C "${CC}" remote set-url origin https://github.com/smartwatermelon/claude-config.git
-  policy smartwatermelon/dev-env twistedmelonman
+  policy smartwatermelon/scripts twistedmelonman
   [[ "${output}" == exempt$'\t'* ]]
 }
 
 @test "a bad line anywhere fails the whole policy" {
-  printf 'repo=smartwatermelon/dev-env exempt\nowner=x maybe\n' >"${CC}/merge-lock-policy.conf"
+  printf 'repo=smartwatermelon/scripts exempt\nowner=x maybe\n' >"${CC}/merge-lock-policy.conf"
   git -C "${CC}" -c user.name=t -c user.email=t@t commit -q -am bad
   git -C "${CC}" update-ref refs/remotes/origin/main HEAD
-  policy smartwatermelon/dev-env twistedmelonman
+  policy smartwatermelon/scripts twistedmelonman
   [[ "${status}" -ne 0 ]]
 }
 
@@ -344,23 +344,23 @@ EOF
 }
 
 @test "exempt repo skips the lock but still runs the review" {
-  _pre_merge smartwatermelon/dev-env twistedmelonman SAFE_TO_MERGE
+  _pre_merge smartwatermelon/scripts twistedmelonman SAFE_TO_MERGE
   [[ "${output}" != *"Not merged"* ]]
   [[ "${output}" == *"Merge lock not required"* ]]
   [[ -f "${TMP_HOME}/claude-ran" ]]
   [[ "${status}" -eq 0 ]]
-  grep -q $'\tsmartwatermelon/dev-env\t7\ttwistedmelonman\t' "${EXEMPT_LOG}"
+  grep -q $'\tsmartwatermelon/scripts\t7\ttwistedmelonman\t' "${EXEMPT_LOG}"
 }
 
 @test "exempt repo is still blocked by a BLOCK_MERGE review, and nothing is logged" {
-  _pre_merge smartwatermelon/dev-env twistedmelonman BLOCK_MERGE
+  _pre_merge smartwatermelon/scripts twistedmelonman BLOCK_MERGE
   [[ -f "${TMP_HOME}/claude-ran" ]]
   [[ "${status}" -ne 0 ]]
   [[ ! -s "${EXEMPT_LOG}" ]]
 }
 
 @test "BLOCK_MERGE message says what to do and offers no bypass" {
-  _pre_merge smartwatermelon/dev-env twistedmelonman BLOCK_MERGE
+  _pre_merge smartwatermelon/scripts twistedmelonman BLOCK_MERGE
   [[ "${status}" -ne 0 ]]
   [[ "${output}" == *"merge blocked"* ]]
   [[ "${output}" == *"Fix the issues above."* ]]
@@ -572,16 +572,16 @@ _assert_policy_refused() {
 }
 
 @test "known-bad: no deployed policy refuses even with a valid lock" {
-  _valid_lock smartwatermelon/dev-env
+  _valid_lock smartwatermelon/scripts
   rm "${HOME}/.claude/merge-lock-policy.conf"
-  _pre_merge smartwatermelon/dev-env twistedmelonman SAFE_TO_MERGE
-  _assert_policy_refused smartwatermelon/dev-env "${status}" "${output}"
+  _pre_merge smartwatermelon/scripts twistedmelonman SAFE_TO_MERGE
+  _assert_policy_refused smartwatermelon/scripts "${status}" "${output}"
 }
 
 @test "no deployed policy refuses without a lock too" {
   rm "${HOME}/.claude/merge-lock-policy.conf"
-  _pre_merge smartwatermelon/dev-env twistedmelonman SAFE_TO_MERGE
-  _assert_policy_refused smartwatermelon/dev-env "${status}" "${output}"
+  _pre_merge smartwatermelon/scripts twistedmelonman SAFE_TO_MERGE
+  _assert_policy_refused smartwatermelon/scripts "${status}" "${output}"
 }
 
 @test "known-bad: a missing merge-lock.sh refuses, it does not skip the lock" {
@@ -590,13 +590,13 @@ _assert_policy_refused() {
 }
 
 @test "known-bad: a non-executable merge-lock.sh refuses, it does not skip the lock" {
-  LOCK_MODE=noexec _pre_merge smartwatermelon/dev-env twistedmelonman SAFE_TO_MERGE
-  _assert_policy_refused smartwatermelon/dev-env "${status}" "${output}"
+  LOCK_MODE=noexec _pre_merge smartwatermelon/scripts twistedmelonman SAFE_TO_MERGE
+  _assert_policy_refused smartwatermelon/scripts "${status}" "${output}"
 }
 
 @test "known-bad: an unparseable policy answer refuses even when check would pass" {
-  LOCK_MODE=garbage _pre_merge smartwatermelon/dev-env twistedmelonman SAFE_TO_MERGE
-  _assert_policy_refused smartwatermelon/dev-env "${status}" "${output}"
+  LOCK_MODE=garbage _pre_merge smartwatermelon/scripts twistedmelonman SAFE_TO_MERGE
+  _assert_policy_refused smartwatermelon/scripts "${status}" "${output}"
 }
 
 @test "known-bad: an unknown PR author refuses even with a valid lock" {
@@ -607,13 +607,13 @@ _assert_policy_refused() {
 
 @test "a policy error prints exactly one stdout line" {
   rm "${HOME}/.claude/merge-lock-policy.conf"
-  _pre_merge smartwatermelon/dev-env twistedmelonman SAFE_TO_MERGE
+  _pre_merge smartwatermelon/scripts twistedmelonman SAFE_TO_MERGE
   local bin="${TMP_HOME}/bin"
   run bash -c '"$@" 2>/dev/null' _ env PATH="${bin}:${PATH}" CLAUDE_CLI="${bin}/claude" \
-    "${PRE_MERGE}" pr merge 7 --repo smartwatermelon/dev-env --squash --delete-branch
+    "${PRE_MERGE}" pr merge 7 --repo smartwatermelon/scripts --squash --delete-branch
   [[ "${status}" -eq 1 ]]
   [[ "${#lines[@]}" -eq 1 ]]
-  [[ "${lines[0]}" == "$(_policy_error_line smartwatermelon/dev-env)" ]]
+  [[ "${lines[0]}" == "$(_policy_error_line smartwatermelon/scripts)" ]]
 }
 
 # --- refuse ------------------------------------------------------------------
@@ -681,27 +681,27 @@ _issue_count() {
 }
 
 @test "exempt merge files its non-blocking issue" {
-  _pre_merge smartwatermelon/dev-env twistedmelonman SAFE_TO_MERGE findings
+  _pre_merge smartwatermelon/scripts twistedmelonman SAFE_TO_MERGE findings
   [[ "${status}" -eq 0 ]]
   [[ "$(_issue_count)" -eq 1 ]]
   [[ "${output}" != *"already filed"* ]]
 }
 
 @test "known-bad: a retried exempt merge in the window does not file twice" {
-  _pre_merge smartwatermelon/dev-env twistedmelonman SAFE_TO_MERGE findings
+  _pre_merge smartwatermelon/scripts twistedmelonman SAFE_TO_MERGE findings
   [[ "${status}" -eq 0 ]]
-  _pre_merge smartwatermelon/dev-env twistedmelonman SAFE_TO_MERGE findings
+  _pre_merge smartwatermelon/scripts twistedmelonman SAFE_TO_MERGE findings
   [[ "${status}" -eq 0 ]]
   [[ "$(_issue_count)" -eq 1 ]]
-  [[ "${output}" == *"already filed for smartwatermelon/dev-env#7 in this exempt window"* ]]
+  [[ "${output}" == *"already filed for smartwatermelon/scripts#7 in this exempt window"* ]]
   # The retry is still logged, so merge-audit sees the attempt.
-  [[ "$(grep -c $'\tsmartwatermelon/dev-env\t7\t' "${EXEMPT_LOG}")" -eq 2 ]]
+  [[ "$(grep -c $'\tsmartwatermelon/scripts\t7\t' "${EXEMPT_LOG}")" -eq 2 ]]
 }
 
 @test "an exempt merge after the window files again" {
-  printf '%s\tsmartwatermelon/dev-env\t7\ttwistedmelonman\told\n' "$(($(date +%s) - 7200))" \
+  printf '%s\tsmartwatermelon/scripts\t7\ttwistedmelonman\told\n' "$(($(date +%s) - 7200))" \
     >"${EXEMPT_LOG}"
-  _pre_merge smartwatermelon/dev-env twistedmelonman SAFE_TO_MERGE findings
+  _pre_merge smartwatermelon/scripts twistedmelonman SAFE_TO_MERGE findings
   [[ "${status}" -eq 0 ]]
   [[ "$(_issue_count)" -eq 1 ]]
 }
@@ -709,14 +709,14 @@ _issue_count() {
 @test "a recent exempt row for the same PR number in another repo does not skip filing" {
   printf '%s\tsmartwatermelon/other\t7\ttwistedmelonman\tx\n' "$(date +%s)" \
     >"${EXEMPT_LOG}"
-  _pre_merge smartwatermelon/dev-env twistedmelonman SAFE_TO_MERGE findings
+  _pre_merge smartwatermelon/scripts twistedmelonman SAFE_TO_MERGE findings
   [[ "$(_issue_count)" -eq 1 ]]
 }
 
 @test "known-bad: a recent exempt row matches the repo case-insensitively" {
-  printf '%s\tSmartWatermelon/Dev-Env\t7\ttwistedmelonman\tx\n' "$(date +%s)" \
+  printf '%s\tSmartWatermelon/Scripts\t7\ttwistedmelonman\tx\n' "$(date +%s)" \
     >"${EXEMPT_LOG}"
-  _pre_merge smartwatermelon/dev-env twistedmelonman SAFE_TO_MERGE findings
+  _pre_merge smartwatermelon/scripts twistedmelonman SAFE_TO_MERGE findings
   [[ "${status}" -eq 0 ]]
   [[ "$(_issue_count)" -eq 0 ]]
 }
@@ -812,10 +812,10 @@ _marker() {
 }
 
 @test "an exempt merge writes the review state dir, never merge-locks" {
-  _pre_merge smartwatermelon/dev-env twistedmelonman SAFE_TO_MERGE findings
+  _pre_merge smartwatermelon/scripts twistedmelonman SAFE_TO_MERGE findings
   [[ "${status}" -eq 0 ]]
-  grep -q $'\tsmartwatermelon/dev-env\t7\ttwistedmelonman\t' "${EXEMPT_LOG}"
-  [[ -s "$(_marker smartwatermelon/dev-env)" ]]
+  grep -q $'\tsmartwatermelon/scripts\t7\ttwistedmelonman\t' "${EXEMPT_LOG}"
+  [[ -s "$(_marker smartwatermelon/scripts)" ]]
   [[ ! -e "${LEGACY_EXEMPT_LOG}" ]]
   # merge-locks holds nothing the merge run wrote.
   [[ -z "$(find "${HOME}/.claude/merge-locks" -type f)" ]]
@@ -823,26 +823,26 @@ _marker() {
 
 @test "the exempt log dir is created when missing" {
   rm -r "${REVIEW_STATE_DIR}"
-  _pre_merge smartwatermelon/dev-env twistedmelonman SAFE_TO_MERGE
+  _pre_merge smartwatermelon/scripts twistedmelonman SAFE_TO_MERGE
   [[ "${status}" -eq 0 ]]
-  grep -q $'\tsmartwatermelon/dev-env\t7\t' "${EXEMPT_LOG}"
+  grep -q $'\tsmartwatermelon/scripts\t7\t' "${EXEMPT_LOG}"
 }
 
 @test "known-bad: a recent row in the legacy exempt log still suppresses re-filing" {
-  printf '%s\tsmartwatermelon/dev-env\t7\ttwistedmelonman\tx\n' "$(date +%s)" >"${LEGACY_EXEMPT_LOG}"
+  printf '%s\tsmartwatermelon/scripts\t7\ttwistedmelonman\tx\n' "$(date +%s)" >"${LEGACY_EXEMPT_LOG}"
   local before
   before=$(cat "${LEGACY_EXEMPT_LOG}")
-  _pre_merge smartwatermelon/dev-env twistedmelonman SAFE_TO_MERGE findings
+  _pre_merge smartwatermelon/scripts twistedmelonman SAFE_TO_MERGE findings
   [[ "${status}" -eq 0 ]]
   [[ "$(_issue_count)" -eq 0 ]]
-  [[ "${output}" == *"already filed for smartwatermelon/dev-env#7 in this exempt window"* ]]
+  [[ "${output}" == *"already filed for smartwatermelon/scripts#7 in this exempt window"* ]]
   # The legacy log is read, never appended to; the new row goes to the state dir.
   [[ "$(cat "${LEGACY_EXEMPT_LOG}")" == "${before}" ]]
-  grep -q $'\tsmartwatermelon/dev-env\t7\t' "${EXEMPT_LOG}"
+  grep -q $'\tsmartwatermelon/scripts\t7\t' "${EXEMPT_LOG}"
 }
 
 @test "an old row in the legacy exempt log does not suppress filing" {
-  printf '%s\tsmartwatermelon/dev-env\t7\ttwistedmelonman\tx\n' "$(($(date +%s) - 7200))" >"${LEGACY_EXEMPT_LOG}"
-  _pre_merge smartwatermelon/dev-env twistedmelonman SAFE_TO_MERGE findings
+  printf '%s\tsmartwatermelon/scripts\t7\ttwistedmelonman\tx\n' "$(($(date +%s) - 7200))" >"${LEGACY_EXEMPT_LOG}"
+  _pre_merge smartwatermelon/scripts twistedmelonman SAFE_TO_MERGE findings
   [[ "$(_issue_count)" -eq 1 ]]
 }
