@@ -49,8 +49,17 @@ for a in "\$@"; do
   [[ "\$a" == "--agent" ]] && is_agent=true
   argv_line="\${argv_line}[\$a]"
 done
-cat >/dev/null
-[[ "\${is_agent}" == true ]] && printf '%s\n' "\${argv_line}" >>"${ARGV_RECORD}"
+cat >"${MOCK_DIR}/prompt"
+if [[ "\${is_agent}" == true ]]; then
+  printf '%s\n' "\${argv_line}" >>"${ARGV_RECORD}"
+  pwd -P >"${MOCK_DIR}/cwd"
+  # What the reviewer could see in each --add-dir directory, at call time.
+  prev=""
+  for a in "\$@"; do
+    [[ "\$prev" == "--add-dir" ]] && ls -A "\$a" >>"${MOCK_DIR}/add-dir-listing"
+    prev="\$a"
+  done
+fi
 jq -n '{type:"result",subtype:"success",is_error:false,
         result:"VERDICT: PASS\nNo blocking issues found.",
         structured_output:{verdict:"PASS",blocking:false,findings:[]}}'
@@ -63,13 +72,14 @@ teardown() {
   rm -rf "${TMPDIR_TEST}" "${MOCK_DIR}"
 }
 
+# _run_codebase_review [subdir]: run from the repo, or from a subdirectory of it.
 _run_codebase_review() {
   local diff
   printf 'echo "hello"\n' >"${TMPDIR_TEST}/a.sh"
   git -C "${TMPDIR_TEST}" add a.sh
   diff=$(git -C "${TMPDIR_TEST}" diff --cached)
   (
-    cd "${TMPDIR_TEST}" || return 1
+    cd "${TMPDIR_TEST}/${1:-}" || return 1
     printf '%s\n' "${diff}" \
       | HOME="${FAKE_HOME}" REVIEW_LOG="${EXPECTED_LOG}" CLAUDE_CLI="${CLAUDE_CLI}" \
         GIT_CONFIG_GLOBAL=/dev/null bash "${SCRIPT}" --mode=codebase --no-file
@@ -89,4 +99,46 @@ _run_codebase_review() {
   [[ "${argv}" == *"[--allowedTools][Read,Grep,Glob]"* ]]
   [[ "${argv}" == *"[--strict-mcp-config]"* ]]
   [[ "${argv}" != *"[--tools][]"* ]]
+}
+
+# --- #684: the reviewer's file tools stop at the repository ------------------
+#
+# A diff could ask the reviewer to Read a file outside the repository and
+# quote it into the review log. blockReadsOutsideWorkingDirectories makes the
+# CLI refuse those reads. The diff file the prompt points at lives in its own
+# temp directory, which is the only directory added.
+
+_settings='[--settings][{"permissions":{"blockReadsOutsideWorkingDirectories":true}}]'
+
+@test "#684: codebase mode blocks reads outside the working directories" {
+  run _run_codebase_review
+  [ "$status" -eq 0 ]
+  [[ "$(cat "${ARGV_RECORD}")" == *"${_settings}"* ]]
+}
+
+@test "#684: codebase mode adds only the diff's own directory, then removes it" {
+  run _run_codebase_review
+  [ "$status" -eq 0 ]
+  local argv dir
+  argv=$(cat "${ARGV_RECORD}")
+  [ "$(grep -o '\[--add-dir\]' <<<"${argv}" | grep -c .)" -eq 1 ]
+  dir=$(sed -E 's/.*\[--add-dir\]\[([^]]*)\].*/\1/' <<<"${argv}")
+  [[ "${dir}" == /* ]]
+  # Not the shared temp directory itself, and not the repository.
+  [ "${dir}" != "$(cd "${TMPDIR:-/tmp}" && pwd -P)" ]
+  [ "${dir}" != "${TMPDIR:-/tmp}" ]
+  [[ "${dir}" != "$(cd "${TMPDIR_TEST}" && pwd -P)"* ]]
+  # The directory held the diff file and nothing else.
+  [ "$(grep -c . "${MOCK_DIR}/add-dir-listing")" -eq 1 ]
+  # The prompt names the diff file inside that directory.
+  grep -qF "Diff file (re-readable): ${dir}/" "${MOCK_DIR}/prompt"
+  # Cleaned up after the run.
+  [ ! -e "${dir}" ]
+}
+
+@test "#684: the codebase reviewer starts at the repository top level" {
+  mkdir -p "${TMPDIR_TEST}/sub/dir"
+  run _run_codebase_review sub/dir
+  [ "$status" -eq 0 ]
+  [ "$(cat "${MOCK_DIR}/cwd")" = "$(cd "${TMPDIR_TEST}" && pwd -P)" ]
 }

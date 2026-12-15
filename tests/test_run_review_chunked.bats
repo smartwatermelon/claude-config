@@ -87,6 +87,7 @@ done
 printf '%s\n' "\${argv_line}" >>"${ARGV_RECORD}"
 if [[ "\${is_arbiter}" == true ]]; then
   cat >"${ARBITER_PROMPT}"
+  pwd -P >"${MOCK_DIR}/arbiter-cwd"
   printf 'arbiter:%s\n' "\${agent}" >>"${AGENT_RECORD}"
   [[ -f "${MOCK_DIR}/arbiter-error" ]] && exit 1
   [[ -f "${MOCK_DIR}/arbiter-empty" ]] && exit 0
@@ -557,6 +558,37 @@ _stage_one_blocking_file() {
   [ "$(grep -cF '[--tools][]' <<<"${reviewer_argv}")" -eq 4 ]
   [ "$(grep -cF "[--agent][${CODE_REVIEWER}]" <<<"${reviewer_argv}")" -eq 3 ]
   [ "$(grep -cF '[--agent][adversarial-reviewer]' <<<"${reviewer_argv}")" -eq 1 ]
+}
+
+# --- #684: the arbiter's file tools stop at the repository ---------------------
+#
+# The arbiter reads files the diff names, and the diff is untrusted text. The
+# CLI's blockReadsOutsideWorkingDirectories setting makes Read, Grep and Glob
+# refuse any path outside the working directories; the bare --allowedTools
+# names alone pre-approve reads anywhere. The block is relative to the cwd at
+# launch, so the arbiter must start at the repository top level.
+
+@test "#684: the arbiter's reads are blocked outside the working directories" {
+  _stage_one_blocking_file
+
+  run _run_review
+  [ "$status" -eq 0 ]
+  local arbiter_argv
+  arbiter_argv=$(grep -F '[--allowedTools]' "${ARGV_RECORD}")
+  [[ "${arbiter_argv}" == *'[--settings][{"permissions":{"blockReadsOutsideWorkingDirectories":true}}]'* ]]
+  # No extra directory is opened for the arbiter.
+  [[ "${arbiter_argv}" != *"[--add-dir]"* ]]
+}
+
+@test "#684: the arbiter starts at the repository top level" {
+  # Commit mode runs from the top level (git starts hooks there); from a
+  # subdirectory the per-file pass reviews nothing, so only this case is real.
+  _stage_one_blocking_file
+
+  run _run_review
+  [ "$status" -eq 0 ]
+  [ -f "${MOCK_DIR}/arbiter-cwd" ]
+  [ "$(cat "${MOCK_DIR}/arbiter-cwd")" = "$(cd "${TMPDIR_TEST}" && pwd -P)" ]
 }
 
 @test "#647: an unreviewed file still blocks when the arbiter clears the rest" {
