@@ -50,11 +50,12 @@
     "allowUnsandboxedCommands": true,
     "failIfUnavailable": true,
     "excludedCommands": [
-      "ssh *",
+      "ssh mimolette-ro *",
+      "ssh tilsit-ro *",
+      "ssh -o BatchMode=yes -o ConnectTimeout=10 mimolette-ro *",
+      "ssh -o BatchMode=yes -o ConnectTimeout=10 tilsit-ro *",
       "gh pr merge *",
-      "${HOME}/.claude/scripts/gate-review.sh *",
-      "rsync *",
-      "scp *"
+      "${HOME}/.claude/scripts/gate-review.sh *"
     ],
     "filesystem": {
       "denyRead": ["~/.config/gh-app-keys"],
