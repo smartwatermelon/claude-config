@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# Hook: Gate the EnterWorktree built-in tool; raw git makes every worktree
+# Hook: Gate the EnterWorktree built-in tool.
 
-# Name form: denied. Path form: allowed only for a linked worktree at
+# Name form: allowed for a slug hook-worktree-create.sh accepts;
+# that WorktreeCreate hook makes the worktree.
+
+# Path form: allowed only for a linked worktree at
 # <repo>/.claude/worktrees/<slug>.
 
 #   Agent `isolation: "worktree"` never calls this tool, so is unaffected.
@@ -18,7 +21,7 @@ name=""
 path=""
 cwd=""
 parse_failed=""
-name=$(printf '%s\n' "${input}" | jq -r '.tool_input.name // empty' 2>/dev/null) || parse_failed=1
+name=$(printf '%s\n' "${input}" | jq -r '.tool_input.name // empty | if type == "string" then . else "<non-string>" end' 2>/dev/null) || parse_failed=1
 if [[ -z "${parse_failed}" ]]; then
   path=$(printf '%s\n' "${input}" | jq -r '.tool_input.path // empty' 2>/dev/null) || parse_failed=1
   cwd=$(printf '%s\n' "${input}" | jq -r '.cwd // empty' 2>/dev/null) || parse_failed=1
@@ -60,6 +63,14 @@ if [[ -z "${parse_failed}" && -n "${path}" ]]; then
   exit 0
 fi
 
+# name form: allow a slug the WorktreeCreate hook would accept.
+# Keep NAME_RE in step with hook-worktree-create.sh.
+NAME_RE='^[a-z0-9][a-z0-9._-]{0,63}$'
+if [[ -z "${parse_failed}" && -z "${path}" && -n "${name}" ]] &&
+  [[ "${name}" =~ ${NAME_RE} && "${name}" != *..* && "${name}" != *. && "${name}" != *.lock ]]; then
+  exit 0
+fi
+
 log_block
 
 # Resolve the primary checkout that owns cwd. --git-common-dir is the main
@@ -82,7 +93,8 @@ if [[ -n "${parse_failed}" ]]; then
   printf '🛑 BLOCKED: EnterWorktree hook input could not be parsed\n\n' >&2
 fi
 
-printf '🛑 BLOCKED: EnterWorktree does not make worktrees here; make it with raw git:\n' >&2
+printf '🛑 BLOCKED: EnterWorktree name must be a slug matching %s\n' "${NAME_RE}" >&2
+printf '  (no "..", not ending in "." or ".lock"), e.g. name=fix-thing. Or make it with raw git:\n' >&2
 printf '  git -C %s worktree add --no-track -b claude/<type>-<desc>-<session-id> .claude/worktrees/%s origin/main\n' \
   "${repo}" "${wt_name}" >&2
 printf '  git -C %s/.claude/worktrees/%s rev-parse --show-toplevel\n' "${repo}" "${wt_name}" >&2

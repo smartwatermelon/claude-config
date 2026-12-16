@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tests for hook-block-enter-worktree.sh
 #
-# Name form: denied. Path form: allowed only for <repo>/.claude/worktrees/<slug>.
+# Name form: allowed only for a slug hook-worktree-create.sh accepts.
+# Path form: allowed only for <repo>/.claude/worktrees/<slug>.
 
 set -euo pipefail
 unset CDPATH
@@ -64,19 +65,36 @@ RAW_TAIL='worktree add --no-track -b claude/<type>-<desc>-<session-id> \.claude/
 
 echo "=== hook-block-enter-worktree tests ==="
 
-# --- name form: denied, with the filled-in raw command ---
-inp="$(make_input "${repo}" '{"name":"fix-thing"}')"
-check "name: denied" 2 "${inp}" 'EnterWorktree does not make worktrees here'
-check "name: raw add command names the repo and the name" 2 "${inp}" \
-  "git -C /[^ ]*/repo ${RAW_TAIL}fix-thing origin/main"
-check "name: verify command names the worktree path" 2 "${inp}" \
-  'git -C /[^ ]*/repo/\.claude/worktrees/fix-thing rev-parse --show-toplevel'
-check "name: says to enter the new worktree by path" 2 "${inp}" 'enter it with EnterWorktree path=<that worktree>'
+# --- name form: a valid slug is allowed ---
+for n in fix-thing a a.b_c-1 "a$(printf 'b%.0s' {1..63})"; do
+  inp="$(make_input "${repo}" "$(jq -nc --arg n "${n}" '{name:$n}')")"
+  check "name '${n}': allowed" 0 "${inp}"
+done
+inp="$(make_input "${repo}/.claude/worktrees/linked" '{"name":"wt2"}')"
+check "name: allowed from inside a linked worktree" 0 "${inp}"
+
+# --- name form: anything the WorktreeCreate hook would refuse is denied ---
+# Same boundary names as test-hook-worktree-create.sh.
+for n in Upper _lead -lead .lead "a/b" "../x" "a..b" "x.lock" "end." "has space" \
+  "$(printf 'b%.0s' {1..65})"; do
+  inp="$(make_input "${repo}" "$(jq -nc --arg n "${n}" '{name:$n}')")"
+  check "name '${n}': denied" 2 "${inp}" 'EnterWorktree name must be a slug'
+done
+inp="$(make_input "${repo}" '{"name":5}')"
+check "name: a number is denied" 2 "${inp}" 'must be a slug'
+
+# A denied name still gets the filled-in raw command.
+inp="$(make_input "${repo}" '{"name":"Fix_Thing"}')"
+check "bad name: raw add command names the repo and the name" 2 "${inp}" \
+  "git -C /[^ ]*/repo ${RAW_TAIL}Fix_Thing origin/main"
+check "bad name: verify command names the worktree path" 2 "${inp}" \
+  'git -C /[^ ]*/repo/\.claude/worktrees/Fix_Thing rev-parse --show-toplevel'
+check "bad name: says to enter the new worktree by path" 2 "${inp}" 'enter it with EnterWorktree path=<that worktree>'
 
 # cwd inside a linked worktree still names the PRIMARY checkout.
-inp="$(make_input "${repo}/.claude/worktrees/linked" '{"name":"wt2"}')"
-check "name: cwd in a linked worktree resolves to the primary checkout" 2 "${inp}" \
-  "git -C /[^ ]*/repo ${RAW_TAIL}wt2 origin/main"
+inp="$(make_input "${repo}/.claude/worktrees/linked" '{"name":"Wt2"}')"
+check "bad name: cwd in a linked worktree resolves to the primary checkout" 2 "${inp}" \
+  "git -C /[^ ]*/repo ${RAW_TAIL}Wt2 origin/main"
 
 # A name that is not a plain slug is never echoed into the command.
 inp="$(make_input "${repo}" '{"name":"../escape;evil"}')"
@@ -84,19 +102,19 @@ check "name: non-slug name becomes the <name> placeholder" 2 "${inp}" \
   "${RAW_TAIL}<name> origin/main"
 check_not "name: non-slug name is not echoed" "${inp}" 'escape'
 
-# No name at all: placeholder.
+# No name and no path: still denied, with the placeholder.
 inp="$(make_input "${repo}" '{}')"
 check "missing name: denied with the <name> placeholder" 2 "${inp}" \
   "git -C /[^ ]*/repo ${RAW_TAIL}<name> origin/main"
 
 # --- cwd not a repo / missing: still denied, with the <repo> placeholder ---
-inp="$(make_input "${notrepo}" '{"name":"fix-thing"}')"
+inp="$(make_input "${notrepo}" '{"name":"Fix-thing"}')"
 check "cwd not a repo: denied with the <repo> placeholder" 2 "${inp}" \
-  "git -C <repo> ${RAW_TAIL}fix-thing origin/main"
-inp="$(jq -n '{"tool_input":{"name":"fix-thing"}}')"
+  "git -C <repo> ${RAW_TAIL}Fix-thing origin/main"
+inp="$(jq -n '{"tool_input":{"name":"Fix-thing"}}')"
 check "no cwd: denied with the <repo> placeholder" 2 "${inp}" \
-  "git -C <repo> ${RAW_TAIL}fix-thing origin/main"
-inp="$(make_input "${fixture}/does-not-exist" '{"name":"fix-thing"}')"
+  "git -C <repo> ${RAW_TAIL}Fix-thing origin/main"
+inp="$(make_input "${fixture}/does-not-exist" '{"name":"Fix-thing"}')"
 check "cwd does not exist: denied with the <repo> placeholder" 2 "${inp}" \
   "git -C <repo> ${RAW_TAIL}"
 
@@ -135,6 +153,8 @@ inp="$(path_input "${repo}/.claude/worktrees/plain")"
 check "path: a plain folder under .claude/worktrees is denied" 2 "${inp}" 'no \.git file'
 inp="$(path_input "${wt_path}" '{"name":"x"}')"
 check "path: name and path together are denied" 2 "${inp}" 'name or path, not both'
+inp="$(path_input "${wt_path}" '{"name":5}')"
+check "path: a non-string name with a path is denied" 2 "${inp}" 'name or path, not both'
 
 # A .git file alone is not enough: it must be a worktree git knows.
 mkdir -p "${repo}/.claude/worktrees/fakegit"
@@ -172,7 +192,7 @@ check "malformed JSON input: denied (exit 2)" 2 'not json {' 'could not be parse
 check "empty input: denied (exit 2)" 2 ''
 
 # An unwritable log must not change the verdict.
-inp="$(make_input "${repo}" '{"name":"fix-thing"}')"
+inp="$(make_input "${repo}" '{"name":"Fix-thing"}')"
 nohome="$(mktemp -d "${TMPDIR:-/tmp}/enter-wt-nohome.XXXXXX")"
 actual=0
 printf '%s\n' "${inp}" | HOME="${nohome}" "${HOOK}" >/dev/null 2>&1 || actual=$?

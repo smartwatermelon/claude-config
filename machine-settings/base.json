@@ -186,6 +186,16 @@
           }
         ]
       }
+    ],
+    "WorktreeCreate": [
+      {
+        "hooks": [
+          {
+            "command": "~/.claude/scripts/hook-worktree-create.sh",
+            "type": "command"
+          }
+        ]
+      }
     ]
   },
   "env": {
