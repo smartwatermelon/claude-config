@@ -47,7 +47,7 @@
   "sandbox": {
     "enabled": true,
     "autoAllowBashIfSandboxed": true,
-    "allowUnsandboxedCommands": true,
+    "allowUnsandboxedCommands": false,
     "failIfUnavailable": true,
     "excludedCommands": [
       "ssh mimolette-ro *",
