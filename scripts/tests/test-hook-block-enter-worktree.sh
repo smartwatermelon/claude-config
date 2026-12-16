@@ -78,10 +78,17 @@ check "name: allowed from inside a linked worktree" 0 "${inp}"
 for n in Upper _lead -lead .lead "a/b" "../x" "a..b" "x.lock" "end." "has space" \
   "$(printf 'b%.0s' {1..65})"; do
   inp="$(make_input "${repo}" "$(jq -nc --arg n "${n}" '{name:$n}')")"
-  check "name '${n}': denied" 2 "${inp}" 'EnterWorktree name must be a slug'
+  check "name '${n}': denied, with the rule and the fix" 2 "${inp}" \
+    '^  Rule: name is 1-64 of a-z 0-9 \. _ -.*\.lock" at the end'
+  check "name '${n}': deny names the fix" 2 "${inp}" '^  Fix: call EnterWorktree name=fix-login-timeout'
 done
+# A slug-like bad name is shown; anything else is not echoed.
+inp="$(make_input "${repo}" '{"name":"Upper"}')"
+check "bad name: first line names the refused name" 2 "${inp}" "^🛑 BLOCKED: EnterWorktree name 'Upper' is not allowed$"
+inp="$(make_input "${repo}" '{"name":"a/b"}')"
+check "non-slug name: first line says it is not shown" 2 "${inp}" 'not shown: it is not a plain slug'
 inp="$(make_input "${repo}" '{"name":5}')"
-check "name: a number is denied" 2 "${inp}" 'must be a slug'
+check "name: a number is denied" 2 "${inp}" 'EnterWorktree name is not allowed'
 
 # A denied name still gets the filled-in raw command.
 inp="$(make_input "${repo}" '{"name":"Fix_Thing"}')"
@@ -106,6 +113,7 @@ check_not "name: non-slug name is not echoed" "${inp}" 'escape'
 inp="$(make_input "${repo}" '{}')"
 check "missing name: denied with the <name> placeholder" 2 "${inp}" \
   "git -C /[^ ]*/repo ${RAW_TAIL}<name> origin/main"
+check "missing name: first line says no name and no path" 2 "${inp}" 'called with no name and no path'
 
 # --- cwd not a repo / missing: still denied, with the <repo> placeholder ---
 inp="$(make_input "${notrepo}" '{"name":"Fix-thing"}')"
@@ -189,6 +197,8 @@ fi
 # Malformed input must exit 2, not 1, which Claude Code treats as a
 # non-blocking hook error (#796).
 check "malformed JSON input: denied (exit 2)" 2 'not json {' 'could not be parsed'
+check "malformed JSON input: says it is a harness problem" 2 'not json {' 'harness problem, not a user error'
+check_not "malformed JSON input: no name rule or name fix" 'not json {' 'Rule: name|name=fix-login-timeout'
 check "empty input: denied (exit 2)" 2 ''
 
 # An unwritable log must not change the verdict.

@@ -23,41 +23,82 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
 
 # Shared with hook-block-enter-worktree.sh: keep the two in step.
 NAME_RE='^[a-z0-9][a-z0-9._-]{0,63}$'
+NAME_RULE='1-64 of a-z 0-9 . _ -, starting with a letter or digit; no "..", no "." or ".lock" at the end'
+OWNERS='smartwatermelon, nightowlstudiollc, twistedmelonman, beacon-biosignals'
 
+# die <what was refused> <the rule> <fix line>...: stderr only, exit 1.
 die() {
-  printf '🛑 WorktreeCreate refused: %s\n' "${1}" >&2
+  printf '🛑 BLOCKED: WorktreeCreate refused: %s\n' "${1//[[:cntrl:]]/?}" >&2
+  printf '  Rule: %s\n' "${2}" >&2
+  shift 2
+  local line
+  for line in "$@"; do printf '  Fix: %s\n' "${line//[[:cntrl:]]/?}" >&2; done
   exit 1
+}
+
+# die_input <field>: the harness sent input this hook cannot use.
+die_input() {
+  die "hook input has no usable ${1}" \
+    "the harness sends JSON with string fields session_id, cwd and name" \
+    "this is a harness contract problem, not a user error; report it with the Claude Code version"
+}
+
+# die_owner <what> <remote verb>: the repo is not a clone of an allowed owner.
+die_owner() {
+  die "${1}" \
+    "harness worktrees work only in a clone under ~/Developer whose origin owner is one of: ${OWNERS}" \
+    "formalize the repo: push it to one of those owners and run: git -C ${repo} remote ${2} origin git@github.com:<owner>/<repo>.git" \
+    "or ask Andrew to add this owner to scripts/hook-worktree-create.sh"
 }
 
 # git with no repo hooks and no fsmonitor daemon, on every call.
 qgit=("${GIT_BIN}" -c core.hooksPath=/dev/null -c core.fsmonitor=false)
 
-input=$(cat) || die "could not read hook input"
-name=$(jq -er '.name | strings' <<<"${input}" 2>/dev/null) || die "input has no string name"
-sid=$(jq -er '.session_id | strings' <<<"${input}" 2>/dev/null) || die "input has no string session_id"
-cwd=$(jq -er '.cwd | strings' <<<"${input}" 2>/dev/null) || die "input has no string cwd"
+input=$(cat) || die_input "stdin"
+name=$(jq -er '.name | strings' <<<"${input}" 2>/dev/null) || die_input "name"
+sid=$(jq -er '.session_id | strings' <<<"${input}" 2>/dev/null) || die_input "session_id"
+cwd=$(jq -er '.cwd | strings' <<<"${input}" 2>/dev/null) || die_input "cwd"
 
 # The name becomes a path part and a branch part: a plain slug only.
-[[ "${name}" =~ ${NAME_RE} ]] || die "name is not a slug matching ${NAME_RE}"
-[[ "${name}" != *..* && "${name}" != *. && "${name}" != *.lock ]] ||
-  die "name is not a valid branch part: ${name}"
-[[ "${sid}" =~ ^[A-Za-z0-9-]{8,}$ ]] || die "session_id is not 8+ letters, digits or dashes"
-[[ "${cwd}" == /* && -d "${cwd}" ]] || die "cwd is not an absolute directory: ${cwd}"
+if [[ ! "${name}" =~ ${NAME_RE} || "${name}" == *..* || "${name}" == *. || "${name}" == *.lock ]]; then
+  die "worktree name '${name}' is not allowed" "name: ${NAME_RULE}" \
+    "use a name such as fix-login-timeout"
+fi
+[[ "${sid}" =~ ^[A-Za-z0-9-]{8,}$ ]] ||
+  die "session_id '${sid}' is not usable" "session_id: 8 or more letters, digits or dashes" \
+    "this is a harness contract problem, not a user error; report it with the Claude Code version"
+[[ "${cwd}" == /* && -d "${cwd}" ]] ||
+  die "cwd '${cwd}' is not an existing absolute directory" "cwd: an absolute path to a directory inside the repo" \
+    "this is a harness contract problem, not a user error; report it with the Claude Code version"
 
 # --- the repo: a primary checkout directly under ~/Developer ---
-dev=$(cd -P -- "${HOME}/Developer" 2>/dev/null && pwd -P) || die "no ${HOME}/Developer directory"
+dev=$(cd -P -- "${HOME}/Developer" 2>/dev/null && pwd -P) ||
+  die "${HOME}/Developer does not exist" "harness worktrees work only in a clone directly under ~/Developer/<dir>" \
+    "clone the repo to ~/Developer/<dir> and start the session there"
+repo_rule="the repo must be a clone directly under ${dev}/<dir>, with a real .git directory"
 common=$("${qgit[@]}" -C "${cwd}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) ||
-  die "cwd is not in a git repo: ${cwd}"
-[[ "${common}" == /*/.git ]] || die "git common dir is not <repo>/.git: ${common}"
-repo=$(cd -P -- "${common%/.git}" 2>/dev/null && pwd -P) || die "cannot resolve repo of ${common}"
-[[ "${repo%/*}" == "${dev}" ]] || die "repo is not directly under ${dev}: ${repo}"
-[[ -d "${repo}/.git" && ! -L "${repo}/.git" ]] || die "${repo}/.git is not a real directory"
-common_real=$(cd -P -- "${common}" 2>/dev/null && pwd -P) || die "cannot resolve ${common}"
-[[ "${common_real}" == "${repo}/.git" ]] || die "git common dir is not ${repo}/.git"
+  die "cwd ${cwd} is not inside a git repo" "${repo_rule}" \
+    "start the session (or cd) inside a clone at ${dev}/<dir>"
+[[ "${common}" == /*/.git ]] ||
+  die "git dir ${common} of ${cwd} is not <repo>/.git" "${repo_rule}" \
+    "use a normal clone at ${dev}/<dir>; .git must be a real directory, not a file or a symlink"
+repo=$(cd -P -- "${common%/.git}" 2>/dev/null && pwd -P) ||
+  die "cannot resolve the repo that owns ${common}" "${repo_rule}" "use a normal clone at ${dev}/<dir>"
+[[ "${repo%/*}" == "${dev}" ]] ||
+  die "repo ${repo} (from cwd ${cwd}) is not directly under ${dev}" "${repo_rule}" \
+    "clone or move it to ${dev}/<dir>, then start the session there"
+[[ -d "${repo}/.git" && ! -L "${repo}/.git" ]] ||
+  die "${repo}/.git is not a real directory" "${repo_rule}" \
+    "replace it with a normal clone at ${dev}/<dir>"
+common_real=$(cd -P -- "${common}" 2>/dev/null && pwd -P) || common_real=""
+[[ "${common_real}" == "${repo}/.git" ]] ||
+  die "git dir ${common} resolves to ${common_real:-nothing}, not ${repo}/.git" "${repo_rule}" \
+    "replace it with a normal clone at ${dev}/<dir>"
 
 # --- the owner, from the raw config value ---
 # Agent sessions may see a rewritten URL (insteadOf); this reads the stored one.
-origin=$("${qgit[@]}" -C "${repo}" config --get remote.origin.url 2>/dev/null) || die "repo has no origin URL"
+origin=$("${qgit[@]}" -C "${repo}" config --get remote.origin.url 2>/dev/null) ||
+  die_owner "repo ${repo} has no origin remote" add
 url_tail='([A-Za-z0-9-]+)/[A-Za-z0-9._-]+$'
 owner=""
 if [[ "${origin}" =~ ^git@github\.com:${url_tail} || "${origin}" =~ ^https://github\.com/${url_tail} ]]; then
@@ -66,30 +107,38 @@ fi
 case "${owner}" in
   smartwatermelon | nightowlstudiollc | twistedmelonman) prefix=claude ;;
   beacon-biosignals) prefix=arich ;;
-  *) die "origin is not a GitHub repo of an allowed owner: ${origin}" ;;
+  *) die_owner "origin ${origin} of ${repo} is not a GitHub repo of an allowed owner" set-url ;;
 esac
 
 # --- the target: no symlinks on the way, nothing there yet ---
 for d in "${repo}/.claude" "${repo}/.claude/worktrees"; do
-  [[ ! -L "${d}" ]] || die "${d} is a symlink"
-  [[ ! -e "${d}" || -d "${d}" ]] || die "${d} is not a directory"
+  if [[ -L "${d}" || (-e "${d}" && ! -d "${d}") ]]; then
+    die "${d} is a symlink or is not a directory" "${d} must be a real directory (or not exist yet)" \
+      "replace ${d} with a real directory; ask Andrew if you did not make it"
+  fi
 done
 path="${repo}/.claude/worktrees/${name}"
-[[ ! -e "${path}" && ! -L "${path}" ]] || die "path exists: ${path}"
+taken_fix="pick another name; if it is left over from merged work, ask Andrew to remove it (no cleanup tooling yet)"
+[[ ! -e "${path}" && ! -L "${path}" ]] ||
+  die "path ${path} already exists" "the worktree path must not exist yet" "${taken_fix}"
 
 branch="${prefix}/${name}-${sid:0:8}"
 if "${qgit[@]}" -C "${repo}" show-ref --verify --quiet "refs/heads/${branch}"; then
-  die "branch exists: ${branch}"
+  die "branch ${branch} already exists in ${repo}" "the new branch must not exist yet" "${taken_fix}"
 fi
 
+head_rule="refs/remotes/origin/HEAD must point at a fetched origin branch; it is the worktree's base"
+head_fix="run: git -C ${repo} remote set-head origin -a (if origin was never fetched, run git -C ${repo} fetch origin first)"
 base=$("${qgit[@]}" -C "${repo}" symbolic-ref --quiet refs/remotes/origin/HEAD 2>/dev/null) ||
-  die "refs/remotes/origin/HEAD is not set (git remote set-head origin --auto)"
-[[ "${base}" =~ ^refs/remotes/origin/[A-Za-z0-9._/-]+$ ]] || die "origin/HEAD target is odd: ${base}"
+  die "refs/remotes/origin/HEAD is not set in ${repo}" "${head_rule}" "${head_fix}"
+[[ "${base}" =~ ^refs/remotes/origin/[A-Za-z0-9._/-]+$ ]] ||
+  die "origin/HEAD in ${repo} points at ${base}" "${head_rule}" "${head_fix}"
 "${qgit[@]}" -C "${repo}" rev-parse --verify --quiet "${base}^{commit}" >/dev/null ||
-  die "origin/HEAD target ${base} is not a commit"
+  die "origin/HEAD in ${repo} points at ${base}, which is not a commit" "${head_rule}" "${head_fix}"
 
 # The one write. LFS smudge off: it could fetch over the network.
 GIT_LFS_SKIP_SMUDGE=1 "${qgit[@]}" -C "${repo}" worktree add --no-track -b "${branch}" "${path}" "${base}" >&2 ||
-  die "git worktree add failed for ${path}"
+  die "git worktree add failed for ${path} (git's error is above)" "git must make the worktree" \
+    "read git's error above; if a stale worktree entry blocks it, ask Andrew to clean it up"
 
 printf '%s\n' "${path}"

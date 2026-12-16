@@ -89,15 +89,24 @@ if [[ "${name}" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$ ]]; then
   wt_name="${name}"
 fi
 
+# Line 1: what was refused. Then the rule, then the fix.
 if [[ -n "${parse_failed}" ]]; then
-  printf '🛑 BLOCKED: EnterWorktree hook input could not be parsed\n\n' >&2
+  printf '🛑 BLOCKED: EnterWorktree hook input could not be parsed\n' >&2
+  printf '  Rule: the hook needs JSON input from the harness\n' >&2
+  printf '  Fix: this is a harness problem, not a user error; report it with the Claude Code version\n' >&2
+  exit 2
 fi
-
-printf '🛑 BLOCKED: EnterWorktree name must be a slug matching %s\n' "${NAME_RE}" >&2
-printf '  (no "..", not ending in "." or ".lock"), e.g. name=fix-thing. Or make it with raw git:\n' >&2
+if [[ -z "${name}" ]]; then
+  printf '🛑 BLOCKED: EnterWorktree was called with no name and no path\n' >&2
+elif [[ "${wt_name}" == "${name}" ]]; then
+  printf "🛑 BLOCKED: EnterWorktree name '%s' is not allowed\n" "${name}" >&2
+else
+  printf '🛑 BLOCKED: EnterWorktree name is not allowed (not shown: it is not a plain slug)\n' >&2
+fi
+printf '  Rule: name is 1-64 of a-z 0-9 . _ -, starting with a letter or digit; no "..", no "." or ".lock" at the end\n' >&2
+printf '  Fix: call EnterWorktree name=fix-login-timeout (any name that fits the rule). Or make it with raw git:\n' >&2
 printf '  git -C %s worktree add --no-track -b claude/<type>-<desc>-<session-id> .claude/worktrees/%s origin/main\n' \
   "${repo}" "${wt_name}" >&2
 printf '  git -C %s/.claude/worktrees/%s rev-parse --show-toplevel\n' "${repo}" "${wt_name}" >&2
-printf 'then you may enter it with EnterWorktree path=<that worktree>.\n' >&2
-printf 'Push with: git -C <worktree> push origin <branch> (no -u); gh pr create --head <branch>\n' >&2
+printf '  then enter it with EnterWorktree path=<that worktree>.\n' >&2
 exit 2

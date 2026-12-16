@@ -76,20 +76,37 @@ run() {
 
 stub_calls() { grep -c '^END$' "${stub_log}" || true; }
 
-# refuse <desc> <stdin> [stderr-ERE]: non-zero, empty stdout, no add.
+# refuse <desc> <stdin> <text>...: non-zero, no stdout, no add, and a
+# short BLOCKED/Rule/Fix stderr holding every <text> verbatim.
 refuse() {
-  run "${2}"
+  local desc="${1}" stdin="${2}" want
+  shift 2
+  run "${stdin}"
   if [[ "${rc}" -eq 0 ]]; then
-    bad "${1} (exit 0, want non-zero)"
+    bad "${desc} (exit 0, want non-zero)"
+    return
   elif [[ -n "${out}" ]]; then
-    bad "${1} (stdout not empty: ${out})"
+    bad "${desc} (stdout not empty: ${out})"
+    return
   elif [[ "$(stub_calls)" -ne 0 ]]; then
-    bad "${1} (worktree add was called)"
-  elif [[ -n "${3:-}" ]] && ! grep -qE -- "${3}" <<<"${err}"; then
-    bad "${1} (stderr does not match ${3}: ${err})"
-  else
-    ok "${1}"
+    bad "${desc} (worktree add was called)"
+    return
+  elif [[ "$(head -1 <<<"${err}")" != "🛑 BLOCKED: WorktreeCreate refused: "* ]] ||
+    ! grep -q '^  Rule: ' <<<"${err}" || ! grep -q '^  Fix: ' <<<"${err}"; then
+    bad "${desc} (stderr is not BLOCKED / Rule / Fix: ${err})"
+    return
+  elif [[ "$(wc -l <<<"${err}")" -gt 6 ]]; then
+    bad "${desc} (stderr over 6 lines)"
+    return
   fi
+  for want in "$@"; do
+    if ! grep -qF -- "${want}" <<<"${err}"; then
+      bad "${desc} (stderr lacks: ${want})"
+      printf '        %s\n' "${err}" | head -6
+      return
+    fi
+  done
+  ok "${desc}"
 }
 
 # expect_add <desc> <stdin> <repo> <name> <branch>: one add, exact argv.
@@ -188,49 +205,68 @@ if [[ "${rc}" -eq 0 && "${out}" == "${wt}" ]] &&
 else
   bad "real add (exit ${rc}, out ${out})"
 fi
-refuse "real add: a second call with the same name is refused" "$(input "${r2}" real-one)" 'path exists'
+refuse "real add: a second call with the same name is refused" "$(input "${r2}" real-one)" \
+  "path ${wt} already exists" 'pick another name' 'ask Andrew to remove it'
 
 # --- refusals: name ---
 for n in Upper _lead -lead .lead "a/b" "../x" "a..b" "x.lock" "end." "has space" "" \
   "$(printf 'b%.0s' {1..65})" "$(printf 'a\nb')"; do
-  refuse "name '${n//$'\n'/\\n}' is refused" "$(input "${r1}" "${n}")" 'name'
+  refuse "name '${n//$'\n'/\\n}' is refused" "$(input "${r1}" "${n}")" \
+    "worktree name '${n//$'\n'/?}' is not allowed" '1-64 of a-z 0-9' 'such as fix-login-timeout'
 done
 
 # --- refusals: session id ---
-refuse "short session id is refused" "$(input "${r1}" ok-name abc)" 'session_id'
-refuse "session id with a slash is refused" "$(input "${r1}" ok-name "abcdefgh/../x")" 'session_id'
+refuse "short session id is refused" "$(input "${r1}" ok-name abc)" \
+  "session_id 'abc'" 'this is a harness contract problem'
+refuse "session id with a slash is refused" "$(input "${r1}" ok-name "abcdefgh/../x")" \
+  "session_id 'abcdefgh/../x'" 'this is a harness contract problem'
 
 # --- refusals: input ---
-refuse "unparseable JSON is refused" 'not json {' 'no string name'
-refuse "empty input is refused" '' 'no string name'
-refuse "missing name is refused" "$(jq -nc --arg c "${r1}" '{session_id:"abcdef12", cwd:$c}')" 'no string name'
-refuse "missing session_id is refused" "$(jq -nc --arg c "${r1}" '{name:"x", cwd:$c}')" 'no string session_id'
-refuse "missing cwd is refused" '{"name":"x","session_id":"abcdef12"}' 'no string cwd'
-refuse "numeric name is refused" "$(jq -nc --arg c "${r1}" '{name:5, session_id:"abcdef12", cwd:$c}')" 'no string name'
-refuse "relative cwd is refused" "$(input "Developer/r1" ok-name)" 'cwd is not an absolute'
-refuse "cwd that does not exist is refused" "$(input "${dev}/nope" ok-name)" 'cwd is not an absolute'
+refuse "unparseable JSON is refused" 'not json {' \
+  'no usable name' 'this is a harness contract problem'
+refuse "empty input is refused" '' \
+  'no usable name' 'this is a harness contract problem'
+refuse "missing name is refused" "$(jq -nc --arg c "${r1}" '{session_id:"abcdef12", cwd:$c}')" \
+  'no usable name' 'this is a harness contract problem'
+refuse "missing session_id is refused" "$(jq -nc --arg c "${r1}" '{name:"x", cwd:$c}')" \
+  'no usable session_id' 'this is a harness contract problem'
+refuse "missing cwd is refused" '{"name":"x","session_id":"abcdef12"}' \
+  'no usable cwd' 'this is a harness contract problem'
+refuse "numeric name is refused" "$(jq -nc --arg c "${r1}" '{name:5, session_id:"abcdef12", cwd:$c}')" \
+  'no usable name' 'this is a harness contract problem'
+refuse "relative cwd is refused" "$(input "Developer/r1" ok-name)" \
+  "cwd 'Developer/r1'" 'this is a harness contract problem'
+refuse "cwd that does not exist is refused" "$(input "${dev}/nope" ok-name)" \
+  "cwd '${dev}/nope'" 'this is a harness contract problem'
 mkdir -p "${dev}/plain"
-refuse "cwd not in a repo is refused" "$(input "${dev}/plain" ok-name)" 'not in a git repo'
+refuse "cwd not in a repo is refused" "$(input "${dev}/plain" ok-name)" \
+  "cwd ${dev}/plain is not inside a git repo" "inside a clone at ${dev}/<dir>"
 
 # --- refusals: where the repo is ---
 make_repo "${fixture}/elsewhere/r3" "git@github.com:smartwatermelon/r3.git"
-refuse "repo outside ~/Developer is refused" "$(input "${fixture}/elsewhere/r3" ok-name)" 'not directly under'
+refuse "repo outside ~/Developer is refused" "$(input "${fixture}/elsewhere/r3" ok-name)" \
+  "repo ${fixture}/elsewhere/r3 (from cwd" "is not directly under ${dev}" "clone or move it to ${dev}/<dir>"
 make_repo "${dev}/group/r4" "git@github.com:smartwatermelon/r4.git"
-refuse "repo nested below ~/Developer is refused" "$(input "${dev}/group/r4" ok-name)" 'not directly under'
+refuse "repo nested below ~/Developer is refused" "$(input "${dev}/group/r4" ok-name)" \
+  "repo ${dev}/group/r4 (from cwd" "is not directly under ${dev}" "clone or move it to ${dev}/<dir>"
 make_repo "${fakehome}/r5" "git@github.com:smartwatermelon/r5.git"
-refuse "repo beside ~/Developer is refused" "$(input "${fakehome}/r5" ok-name)" 'not directly under'
+refuse "repo beside ~/Developer is refused" "$(input "${fakehome}/r5" ok-name)" \
+  "repo ${fakehome}/r5 (from cwd" "is not directly under ${dev}" "clone or move it to ${dev}/<dir>"
 
 # A forged .git file pointing at a repo outside ~/Developer.
 mkdir -p "${dev}/forged"
 printf 'gitdir: %s/elsewhere/r3/.git\n' "${fixture}" >"${dev}/forged/.git"
-refuse "forged .git file is refused" "$(input "${dev}/forged" ok-name)" 'not directly under'
+refuse "forged .git file is refused" "$(input "${dev}/forged" ok-name)" \
+  "(from cwd ${dev}/forged)" "is not directly under ${dev}" 'real .git directory'
 # .git as a symlink to another repo's .git.
 mkdir -p "${dev}/symgit"
 ln -s "${fixture}/elsewhere/r3/.git" "${dev}/symgit/.git"
-refuse ".git symlink is refused" "$(input "${dev}/symgit" ok-name)" 'not directly under|not a real directory|is not'
+refuse ".git symlink is refused" "$(input "${dev}/symgit" ok-name)" \
+  "${dev}/symgit" 'real .git directory'
 # ~/Developer/<link> -> a repo elsewhere: judged by the real path.
 ln -s "${fixture}/elsewhere/r3" "${dev}/linkrepo"
-refuse "symlinked repo dir is judged by its real path" "$(input "${dev}/linkrepo" ok-name)" 'not directly under'
+refuse "symlinked repo dir is judged by its real path" "$(input "${dev}/linkrepo" ok-name)" \
+  "repo ${fixture}/elsewhere/r3 (from cwd" "is not directly under ${dev}" "clone or move it to ${dev}/<dir>"
 
 # --- refusals: owner ---
 for url in \
@@ -250,42 +286,55 @@ for url in \
   "https://github.com/smartwatermelon/r1/" \
   "/srv/git/smartwatermelon/r1.git"; do
   fgit -C "${r1}" config remote.origin.url "${url}"
-  refuse "origin '${url}' is refused" "$(input "${r1}" ok-name)" 'allowed owner'
+  refuse "origin '${url}' is refused" "$(input "${r1}" ok-name)" \
+  "origin ${url} of ${r1}" 'smartwatermelon, nightowlstudiollc, twistedmelonman, beacon-biosignals' \
+    "git -C ${r1} remote set-url origin git@github.com:<owner>/<repo>.git" 'ask Andrew to add this owner'
 done
 fgit -C "${r1}" remote remove origin
-refuse "no origin is refused" "$(input "${r1}" ok-name)" 'no origin URL'
+refuse "no origin is refused" "$(input "${r1}" ok-name)" \
+  "repo ${r1} has no origin remote" 'smartwatermelon, nightowlstudiollc, twistedmelonman, beacon-biosignals' \
+  "git -C ${r1} remote add origin git@github.com:<owner>/<repo>.git" 'formalize the repo'
 fgit -C "${r1}" remote add origin "git@github.com:smartwatermelon/r1.git"
 fgit -C "${r1}" update-ref refs/remotes/origin/main HEAD
 fgit -C "${r1}" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
 
 # --- refusals: target ---
 mkdir -p "${r1}/.claude/worktrees/taken"
-refuse "existing path is refused" "$(input "${r1}" taken)" 'path exists'
+refuse "existing path is refused" "$(input "${r1}" taken)" \
+  "path ${r1}/.claude/worktrees/taken already exists" 'pick another name' 'ask Andrew to remove it'
 ln -s "${fixture}/nowhere" "${r1}/.claude/worktrees/dangling"
-refuse "existing dangling symlink at the path is refused" "$(input "${r1}" dangling)" 'path exists'
+refuse "existing dangling symlink at the path is refused" "$(input "${r1}" dangling)" \
+  "path ${r1}/.claude/worktrees/dangling already exists" 'pick another name'
 fgit -C "${r1}" branch -q claude/branchy-abcdef12 HEAD
-refuse "existing branch is refused" "$(input "${r1}" branchy)" 'branch exists'
+refuse "existing branch is refused" "$(input "${r1}" branchy)" \
+  "branch claude/branchy-abcdef12 already exists in ${r1}" 'pick another name' 'ask Andrew to remove it'
 
 r6="${dev}/r6"
 make_repo "${r6}" "git@github.com:smartwatermelon/r6.git"
 ln -s "${fixture}/elsewhere" "${r6}/.claude"
-refuse ".claude symlink is refused" "$(input "${r6}" ok-name)" 'is a symlink'
+refuse ".claude symlink is refused" "$(input "${r6}" ok-name)" \
+  "${r6}/.claude is a symlink" 'must be a real directory'
 r7="${dev}/r7"
 make_repo "${r7}" "git@github.com:smartwatermelon/r7.git"
 mkdir -p "${r7}/.claude"
 ln -s "${fixture}/elsewhere" "${r7}/.claude/worktrees"
-refuse ".claude/worktrees symlink is refused" "$(input "${r7}" ok-name)" 'is a symlink'
+refuse ".claude/worktrees symlink is refused" "$(input "${r7}" ok-name)" \
+  "${r7}/.claude/worktrees is a symlink" 'must be a real directory'
 r8="${dev}/r8"
 make_repo "${r8}" "git@github.com:smartwatermelon/r8.git"
 printf 'x\n' >"${r8}/.claude"
-refuse ".claude as a file is refused" "$(input "${r8}" ok-name)" 'is not a directory'
+refuse ".claude as a file is refused" "$(input "${r8}" ok-name)" \
+  "${r8}/.claude is a symlink or is not a directory" 'must be a real directory'
 
 r9="${dev}/r9"
 make_repo "${r9}" "git@github.com:smartwatermelon/r9.git"
 fgit -C "${r9}" symbolic-ref --delete refs/remotes/origin/HEAD
-refuse "missing origin/HEAD is refused" "$(input "${r9}" ok-name)" 'origin/HEAD is not set'
+refuse "missing origin/HEAD is refused" "$(input "${r9}" ok-name)" \
+  "refs/remotes/origin/HEAD is not set in ${r9}" "git -C ${r9} remote set-head origin -a" \
+  "git -C ${r9} fetch origin first"
 fgit -C "${r9}" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/gone
-refuse "origin/HEAD to a missing ref is refused" "$(input "${r9}" ok-name)" 'is not a commit'
+refuse "origin/HEAD to a missing ref is refused" "$(input "${r9}" ok-name)" \
+  "points at refs/remotes/origin/gone, which is not a commit" "git -C ${r9} remote set-head origin -a"
 
 # --- a failed add fails the hook, with no path printed ---
 : >"${stub_log}"
