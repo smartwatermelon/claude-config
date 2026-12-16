@@ -48,6 +48,7 @@ ssh
 child-logs
 rm-guard
 remote
+cc-plugin-buddy
 # Files
 .claude.json
 .DS_Store
