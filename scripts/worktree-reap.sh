@@ -193,7 +193,10 @@ br_rule="the branch must be ${WT_PREFIX}/<...> for ${WT_OWNER}, and not the defa
 base=$("${qgit[@]}" -C "${repo}" symbolic-ref --quiet refs/remotes/origin/HEAD 2>/dev/null) ||
   die "refs/remotes/origin/HEAD is not set in ${repo}" "the default branch must be known, so it is never reaped" \
     "run: git -C ${repo} remote set-head origin -a (if origin was never fetched, run git -C ${repo} fetch origin first)"
-[[ "${base}" =~ ^refs/remotes/origin/[A-Za-z0-9._/-]+$ && "${branch}" != "${base#refs/remotes/origin/}" ]] ||
+[[ "${base}" =~ ^refs/remotes/origin/[A-Za-z0-9._/-]+$ ]] ||
+  die "origin/HEAD in ${repo} points at ${base}" "origin/HEAD must name an origin branch" \
+    "run: git -C ${repo} remote set-head origin -a"
+[[ "${branch}" != "${base#refs/remotes/origin/}" ]] ||
   die "branch ${branch} is origin's default branch (origin/HEAD: ${base})" "${br_rule}" "${ask_fix}"
 primary=$("${qgit[@]}" -C "${repo}" symbolic-ref --quiet HEAD 2>/dev/null) || primary=""
 [[ "${branch_ref}" != "${primary}" ]] ||

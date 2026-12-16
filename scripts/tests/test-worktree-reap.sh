@@ -375,6 +375,9 @@ make_repo "${r9}" "git@github.com:smartwatermelon/r9.git"
 make_wt "${r9}" w
 fgit -C "${r9}" symbolic-ref --delete refs/remotes/origin/HEAD
 refuse "origin/HEAD not set" "${r9}" w "refs/remotes/origin/HEAD is not set in ${r9}" "git -C ${r9} remote set-head origin -a"
+fgit -C "${r9}" symbolic-ref refs/remotes/origin/HEAD refs/heads/main
+refuse "origin/HEAD pointing outside refs/remotes/origin" "${r9}" w \
+  "origin/HEAD in ${r9} points at refs/heads/main" "git -C ${r9} remote set-head origin -a"
 
 # --- refusals: not clean ---
 make_wt "${r1}" dirty
