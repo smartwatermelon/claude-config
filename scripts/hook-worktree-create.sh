@@ -21,10 +21,20 @@ GIT_BIN="${GIT_BIN:-git}"
 # Keep the caller's git environment out of every call below.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
 
-# Shared with hook-block-enter-worktree.sh: keep the two in step.
-NAME_RE='^[a-z0-9][a-z0-9._-]{0,63}$'
-NAME_RULE='1-64 of a-z 0-9 . _ -, starting with a letter or digit; no "..", no "." or ".lock" at the end'
-OWNERS='smartwatermelon, nightowlstudiollc, twistedmelonman, beacon-biosignals'
+# Name and owner rules: lib-worktree.sh, shared with worktree-reap.sh.
+
+# Found by this file's real path: ~/.claude/scripts holds per-file links.
+self=$(realpath -- "${BASH_SOURCE[0]}" 2>/dev/null) || self=""
+if [[ -z "${self}" || ! -r "${self%/*}/lib-worktree.sh" ]]; then
+  printf '🛑 BLOCKED: WorktreeCreate refused: lib-worktree.sh is missing beside %s\n' "${self:-this script}" >&2
+  printf '  Rule: the hook needs its shared rules file\n  Fix: run claude-config-deploy, or ask Andrew\n' >&2
+  exit 1
+fi
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=lib-worktree.sh
+source "${self%/*}/lib-worktree.sh"
+NAME_RULE="${WT_NAME_RULE}"
+OWNERS="${WT_OWNERS}"
 
 # die <what was refused> <the rule> <fix line>...: stderr only, exit 1.
 die() {
@@ -60,7 +70,7 @@ sid=$(jq -er '.session_id | strings' <<<"${input}" 2>/dev/null) || die_input "se
 cwd=$(jq -er '.cwd | strings' <<<"${input}" 2>/dev/null) || die_input "cwd"
 
 # The name becomes a path part and a branch part: a plain slug only.
-if [[ ! "${name}" =~ ${NAME_RE} || "${name}" == *..* || "${name}" == *. || "${name}" == *.lock ]]; then
+if ! wt_name_ok "${name}"; then
   die "worktree name '${name}' is not allowed" "name: ${NAME_RULE}" \
     "use a name such as fix-login-timeout"
 fi
@@ -99,16 +109,9 @@ common_real=$(cd -P -- "${common}" 2>/dev/null && pwd -P) || common_real=""
 # Agent sessions may see a rewritten URL (insteadOf); this reads the stored one.
 origin=$("${qgit[@]}" -C "${repo}" config --get remote.origin.url 2>/dev/null) ||
   die_owner "repo ${repo} has no origin remote" add
-url_tail='([A-Za-z0-9-]+)/[A-Za-z0-9._-]+$'
-owner=""
-if [[ "${origin}" =~ ^git@github\.com:${url_tail} || "${origin}" =~ ^https://github\.com/${url_tail} ]]; then
-  owner="${BASH_REMATCH[1]}"
-fi
-case "${owner}" in
-  smartwatermelon | nightowlstudiollc | twistedmelonman) prefix=claude ;;
-  beacon-biosignals) prefix=arich ;;
-  *) die_owner "origin ${origin} of ${repo} is not a GitHub repo of an allowed owner" set-url ;;
-esac
+wt_parse_origin "${origin}" ||
+  die_owner "origin ${origin} of ${repo} is not a GitHub repo of an allowed owner" set-url
+prefix="${WT_PREFIX}"
 
 # --- the target: no symlinks on the way, nothing there yet ---
 for d in "${repo}/.claude" "${repo}/.claude/worktrees"; do
@@ -118,7 +121,7 @@ for d in "${repo}/.claude" "${repo}/.claude/worktrees"; do
   fi
 done
 path="${repo}/.claude/worktrees/${name}"
-taken_fix="pick another name; if it is left over from merged work, ask Andrew to remove it (no cleanup tooling yet)"
+taken_fix="pick another name; if it is left over from merged work, run ${HOME}/.claude/scripts/worktree-reap.sh ${repo} ${name}, or ask Andrew to remove it"
 [[ ! -e "${path}" && ! -L "${path}" ]] ||
   die "path ${path} already exists" "the worktree path must not exist yet" "${taken_fix}"
 
