@@ -1016,6 +1016,37 @@ write_group() { mkdir -p "${SRC}/groups" && cat >"${SRC}/groups/$1.json"; }
   done
 }
 
+@test "repo sources: only the read-only ssh aliases are excluded, start-anchored" {
+  local src="${BATS_TEST_DIRNAME}/../machine-settings" bad
+  # Bad: the broad entries, or any ssh/rsync/scp entry with a * other than a final " *".
+  bad="$(jq -r '[.sandbox.excludedCommands? // empty | .[] | select(type == "string")
+    | select(. == "ssh *" or . == "rsync *" or . == "scp *"
+      or test("^(ssh|rsync|scp) ") and (sub(" \\*$"; "") | contains("*")))] | .[]' \
+    "${src}/base.json" "${src}"/hosts/*.json)"
+  [ -z "${bad}" ]
+  jq -e '.sandbox.excludedCommands as $e
+    | ["ssh mimolette-ro *", "ssh tilsit-ro *",
+       "ssh -o BatchMode=yes -o ConnectTimeout=10 mimolette-ro *",
+       "ssh -o BatchMode=yes -o ConnectTimeout=10 tilsit-ro *"]
+    | all(.[]; . as $x | $e | index($x) != null)' "${src}/base.json" >/dev/null
+}
+
+@test "repo sources: ASIAGO also excludes ssh to romano, and the build has no broad ssh/rsync/scp" {
+  local src="${BATS_TEST_DIRNAME}/../machine-settings"
+  jq -e '.sandbox.excludedCommands | index("ssh dsadmin@romano.local *") != null' \
+    "${src}/hosts/ASIAGO.json" >/dev/null
+  mkdir -p "${FAKE_HOME}/Library/CloudStorage/GoogleDrive-x@example.com/My Drive/Claude Handoff"
+  MACHINE_SETTINGS_HOST="ASIAGO" run build --src "${src}"
+  [ "${status}" -eq 0 ]
+  jq -e '.sandbox.excludedCommands as $e
+    | (["ssh mimolette-ro *", "ssh tilsit-ro *",
+        "ssh -o BatchMode=yes -o ConnectTimeout=10 mimolette-ro *",
+        "ssh -o BatchMode=yes -o ConnectTimeout=10 tilsit-ro *",
+        "ssh dsadmin@romano.local *"] | all(.[]; . as $x | $e | index($x) != null))
+    and (["ssh *", "rsync *", "scp *"] | all(.[]; . as $x | $e | index($x) == null))' \
+    "${OUT}" >/dev/null
+}
+
 @test "repo sources: user-settings/ builds for every host file and with none, with no private values" {
   local src="${BATS_TEST_DIRNAME}/../user-settings" f host
   [[ -f "${src}/base.json" ]]

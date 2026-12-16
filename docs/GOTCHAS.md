@@ -64,6 +64,10 @@ Wait for the background push task to complete before retrying.
   reads `-l`, `-i` and `-o` there.
 - Make the whole Bash command one plain foreground ssh call. A local `>`
   redirect, `$(...)` or `run_in_background` breaks the sandbox exclusion.
+- Only those two forms, plus one ASIAGO entry, are in `sandbox.excludedCommands`,
+  start-anchored. ASIAGO also excludes `ssh dsadmin@romano.local *`, for the
+  read-only settings checks its auto-mode rule allows. Every other ssh, and
+  all rsync and scp, runs sandboxed: no SSH keys, and `.local` names do not resolve.
 - Never use the owner logins (`mimolette.local`, `tilsit.local`) for
   read-only work.
 - Never use `agentro@<host>.local`. The ssh wrapper's host block catches the
