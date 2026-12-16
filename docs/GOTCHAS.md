@@ -68,16 +68,18 @@ Wait for the background push task to complete before retrying.
   - the repo is a primary checkout directly under `~/Developer` with a real
     `.git` directory and an allowed origin owner (the create hook's rules);
   - the repo's own config (and `config.worktree`) has no `filter.*` and no
-    `include`, since those could run code outside the sandbox;
+    `include`, since those could run code outside the sandbox. claude-config's
+    own `filter.iterm-home` trips this, so its worktrees are refused for now;
   - the worktree is a registered, unlocked, linked worktree on a `claude/`
     branch (`arich/` for beacon-biosignals), not origin's default branch,
     and its `.git` file and `.git/worktrees/<name>` point at each other;
   - it has no modified, staged or untracked files, and every submodule folder
     is empty. Ignored files (build output, `node_modules`, `.env`) are deleted
     with it;
-  - nothing is lost: the tip is already in `origin/HEAD`'s branch, or a merged
-    PR of this repo had exactly this tip as its head. A PR merged before more
-    local commits is refused.
+  - `origin/HEAD` is set, and the branch is not the one it names;
+  - nothing is lost: a merged PR of this repo had exactly this tip as its
+    head. A PR merged before more local commits is refused, and so is a
+    worktree with no commits and no PR (a sibling agent may be about to use it).
 - The PR check reads GitHub as the read-only checks App
   (`hooks/lib-app-token.sh`). If 1Password is locked or the App is not on that
   owner, it refuses.

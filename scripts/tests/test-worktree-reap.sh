@@ -223,17 +223,19 @@ r1="${dev}/r1"
 make_repo "${r1}" "git@github.com:smartwatermelon/r1.git"
 
 # --- happy paths ---
-make_wt "${r1}" fresh
-expect_reap "tip already in origin/main: removed with no PR lookup" \
-  "${r1}" fresh claude/fresh-abcdef12 "already in origin/main"
-if [[ ! -s "${curl_log}" ]]; then ok "no network call when the tip is in origin/main"; else bad "curl was called"; fi
+# merged_pr <repo> <name> <branch> <n> [owner/repo]: commit in the
+# worktree; one merged PR with the new tip as head.
+merged_pr() {
+  local t
+  fgit -C "${1}/.claude/worktrees/${2}" commit -q --allow-empty -m work
+  t="$(fgit -C "${1}" rev-parse "refs/heads/${3}")"
+  jq -n --arg t "${t}" --arg b "${3}" --argjson n "${4}" --arg r "${5:-smartwatermelon/${1##*/}}" \
+    '[{number: $n, merged_at: "2026-12-16T00:00:00Z",
+      head: {ref: $b, sha: $t, repo: {full_name: $r}}, base: {repo: {full_name: $r}}}]' >"${pulls}"
+}
 
 make_wt "${r1}" merged
-fgit -C "${r1}/.claude/worktrees/merged" commit -q --allow-empty -m work
-tip="$(fgit -C "${r1}" rev-parse refs/heads/claude/merged-abcdef12)"
-jq -n --arg t "${tip}" '[{number: 5, merged_at: "2026-12-16T00:00:00Z",
-  head: {ref: "claude/merged-abcdef12", sha: $t, repo: {full_name: "smartwatermelon/r1"}},
-  base: {repo: {full_name: "smartwatermelon/r1"}}}]' >"${pulls}"
+merged_pr "${r1}" merged claude/merged-abcdef12 5
 expect_reap "merged PR whose head is the local tip: removed" \
   "${r1}" merged claude/merged-abcdef12 "PR #5 merged"
 if grep -qF 'https://api.invalid/repos/smartwatermelon/r1/pulls?state=closed&per_page=100&head=smartwatermelon:claude%2Fmerged-abcdef12' \
@@ -242,21 +244,36 @@ if grep -qF 'https://api.invalid/repos/smartwatermelon/r1/pulls?state=closed&per
 else
   bad "PR lookup URL: $(cat "${curl_log}")"
 fi
+make_wt "${r1}" slashy claude/fix/slashy
+merged_pr "${r1}" slashy claude/fix/slashy 11
+expect_reap "a branch with slashes is looked up URL-encoded" "${r1}" slashy claude/fix/slashy "PR #11 merged"
+if grep -qF 'head=smartwatermelon:claude%2Ffix%2Fslashy' "${curl_log}"; then
+  ok "slashes in the branch are sent as %2F"
+else
+  bad "slash encoding: $(cat "${curl_log}")"
+fi
 
 rb="${dev}/rb"
 make_repo "${rb}" "git@github.com:beacon-biosignals/infra.git"
-make_wt "${rb}" bwt arich/bwt-abcdef12
-expect_reap "beacon-biosignals repo with an arich/ branch: removed" \
-  "${rb}" bwt arich/bwt-abcdef12 "already in origin/main"
+make_wt "${rb}" bwt arich/bwt
+merged_pr "${rb}" bwt arich/bwt 3 beacon-biosignals/infra
+STUB_INSTALL_OWNER=beacon-biosignals expect_reap "beacon-biosignals repo with an arich/ branch: removed" \
+  "${rb}" bwt arich/bwt "PR #3 merged"
 
 # The script is run through a symlink, as from ~/.claude/scripts.
 ln -s "${SCRIPT}" "${fixture}/bin/worktree-reap.sh"
-make_wt "${r1}" vialink
+make_wt "${r1}" vialink claude/vialink
+merged_pr "${r1}" vialink claude/vialink 12
 saved="${SCRIPT}"
 SCRIPT="${fixture}/bin/worktree-reap.sh"
 expect_reap "run through a symlink: the libs are found by the real path" \
-  "${r1}" vialink claude/vialink-abcdef12 "already in origin/main"
+  "${r1}" vialink claude/vialink "PR #12 merged"
 SCRIPT="${saved}"
+
+# A fresh worktree with no commits and no PR stays: a sibling agent may be about to use it.
+make_wt "${r1}" fresh
+printf '[]\n' >"${pulls}"
+refuse "a clean worktree with no commits and no PR" "${r1}" fresh "no merged PR has head" "closed PRs: none"
 
 # --- refusals: arguments ---
 refuse "no arguments" "" - "1 arguments" "exactly two"
@@ -352,6 +369,13 @@ fgit -C "${r1}" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/claude
 refuse "the default branch" "${r1}" isdefault "branch claude/isdefault is origin's default branch"
 fgit -C "${r1}" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
 
+# origin/HEAD must be set, so the default branch is known.
+r9="${dev}/r9"
+make_repo "${r9}" "git@github.com:smartwatermelon/r9.git"
+make_wt "${r9}" w
+fgit -C "${r9}" symbolic-ref --delete refs/remotes/origin/HEAD
+refuse "origin/HEAD not set" "${r9}" w "refs/remotes/origin/HEAD is not set in ${r9}" "git -C ${r9} remote set-head origin -a"
+
 # --- refusals: not clean ---
 make_wt "${r1}" dirty
 printf 'x\n' >"${r1}/.claude/worktrees/dirty/new.txt"
@@ -433,23 +457,25 @@ STUB_PULLS_TOUCH="${r1}/.claude/worktrees/late/late.txt" refuse "a file written 
   "${r1}" late "is not clean" "?? late.txt"
 
 # --- the writes fail ---
-make_wt "${r1}" rmfails
+make_wt "${r1}" rmfails claude/rmfails
+merged_pr "${r1}" rmfails claude/rmfails 13
 STUB_FAIL=worktree run "${r1}" rmfails
 if [[ "${rc}" -ne 0 && "${err}" == *"git worktree remove failed"* ]] && ! grep -q 'update-ref' "${git_log}"; then
   ok "a failed worktree remove stops before the branch delete"
 else
   bad "failed worktree remove (exit ${rc}): $(cat "${git_log}")"
 fi
-make_wt "${r1}" refmoved
+make_wt "${r1}" refmoved claude/refmoved
+merged_pr "${r1}" refmoved claude/refmoved 14
 STUB_FAIL=update-ref run "${r1}" refmoved
-if [[ "${rc}" -ne 0 && "${err}" == *"branch claude/refmoved-abcdef12 was kept"* && -z "${out}" ]]; then
+if [[ "${rc}" -ne 0 && "${err}" == *"branch claude/refmoved was kept"* && -z "${out}" ]]; then
   ok "a failed branch delete says the worktree went and the branch stayed"
 else
   bad "failed update-ref (exit ${rc}): ${err}"
 fi
 
 # --- no test touched anything outside the fixture, and no write ran ---
-if [[ -d "${r1}/.claude/worktrees/fresh" ]] && fgit -C "${r1}" show-ref --verify --quiet refs/heads/claude/fresh-abcdef12; then
+if [[ -d "${r1}/.claude/worktrees/merged" ]] && fgit -C "${r1}" show-ref --verify --quiet refs/heads/claude/merged-abcdef12; then
   ok "after every case, the reaped fixtures are still on disk: no write reached real git"
 else
   bad "a fixture worktree or branch is gone: a write reached real git"

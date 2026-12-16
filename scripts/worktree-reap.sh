@@ -8,8 +8,8 @@
 # Removes only <repo>/.claude/worktrees/<name> on a claude/ or arich/
 # branch, when the worktree is clean and its tip is merged.
 
-# Merged: the tip is in origin's default branch, or a merged PR of
-# this repo has the tip as its head (read as the read-only App).
+# Merged: a merged PR of this repo has the local tip as its head,
+# read from GitHub as the read-only checks App.
 
 # No fetch, no pull, no rm. Every refusal exits 1: BLOCKED, Rule, Fix.
 
@@ -190,9 +190,11 @@ br_rule="the branch must be ${WT_PREFIX}/<...> for ${WT_OWNER}, and not the defa
   die "worktree ${path} is on ${branch_ref}" "${br_rule}" "${ask_fix}"
 "${qgit[@]}" check-ref-format "${branch_ref}" >/dev/null 2>&1 ||
   die "branch ${branch} is not a valid ref name" "${br_rule}" "${ask_fix}"
-base=$("${qgit[@]}" -C "${repo}" symbolic-ref --quiet refs/remotes/origin/HEAD 2>/dev/null) || base=""
-[[ -z "${base}" || "${branch}" != "${base#refs/remotes/origin/}" ]] ||
-  die "branch ${branch} is origin's default branch" "${br_rule}" "${ask_fix}"
+base=$("${qgit[@]}" -C "${repo}" symbolic-ref --quiet refs/remotes/origin/HEAD 2>/dev/null) ||
+  die "refs/remotes/origin/HEAD is not set in ${repo}" "the default branch must be known, so it is never reaped" \
+    "run: git -C ${repo} remote set-head origin -a (if origin was never fetched, run git -C ${repo} fetch origin first)"
+[[ "${base}" =~ ^refs/remotes/origin/[A-Za-z0-9._/-]+$ && "${branch}" != "${base#refs/remotes/origin/}" ]] ||
+  die "branch ${branch} is origin's default branch (origin/HEAD: ${base})" "${br_rule}" "${ask_fix}"
 primary=$("${qgit[@]}" -C "${repo}" symbolic-ref --quiet HEAD 2>/dev/null) || primary=""
 [[ "${branch_ref}" != "${primary}" ]] ||
   die "branch ${branch} is checked out in the primary checkout" "${br_rule}" "${ask_fix}"
@@ -239,52 +241,47 @@ check_unchanged() {
 }
 check_unchanged
 
-# --- nothing lost: the tip is on origin's default branch, or a merged PR's head ---
+# --- nothing lost: a merged PR of this repo has the local tip as its head ---
 merged=""
-if [[ -n "${base}" ]] && "${qgit[@]}" -C "${repo}" merge-base --is-ancestor "${tip}" "${base}" 2>/dev/null; then
-  merged="tip ${tip:0:12} is already in ${base#refs/remotes/}"
-fi
-if [[ -z "${merged}" ]]; then
-  pr_rule="a merged PR of ${WT_OWNER}/${WT_REPO} must have head ${branch} at ${tip:0:12}, the local tip"
-  # On success the reader prints only the token; on failure, only a reason (never a secret).
-  token=""
-  if mint=$(app_token_mint "${WT_OWNER}" "${WT_REPO}" 2>&1); then token="${mint}"; fi
-  [[ -n "${token}" ]] ||
-    die "cannot read PRs of ${WT_OWNER}/${WT_REPO}: no read-only App token (${mint:-no reason given})" "${pr_rule}" \
-      "check that the checks App is installed on ${WT_OWNER} and 1Password is unlocked" "${ask_fix}"
-  mint=""
-  url="${PRE_MERGE_GITHUB_API}/repos/${WT_OWNER}/${WT_REPO}/pulls?state=closed&per_page=100"
-  url+="&head=${WT_OWNER}:${branch//\//%2F}"
-  prs=$(_app_curl "${token}" "${url}") || prs=""
-  token=""
-  [[ -n "${prs}" ]] ||
-    die "the PR lookup for ${branch} in ${WT_OWNER}/${WT_REPO} failed" "${pr_rule}" \
-      "if the repo was renamed, update origin; ${ask_fix}"
-  # Prints "<n> <head sha> <merged?>" per PR of this branch from this repo, or fails on any other shape.
-  rows=$(jq -r --arg b "${branch}" --arg r "${WT_OWNER}/${WT_REPO}" '
-    if type != "array" then error("not an array") else .[] end
-    | select(.head.ref == $b
-        and ((.head.repo.full_name // "") | ascii_downcase) == ($r | ascii_downcase)
-        and ((.base.repo.full_name // "") | ascii_downcase) == ($r | ascii_downcase))
-    | "\(.number) \(.head.sha) \(if .merged_at == null then "unmerged" else "merged" end)"' \
-    <<<"${prs}" 2>/dev/null) ||
-    die "the PR lookup for ${branch} returned data this script cannot read" "${pr_rule}" "${ask_fix}"
-  seen=""
-  while read -r n sha state; do
-    [[ -n "${n:-}" ]] || continue
-    [[ "${n}" =~ ^[0-9]+$ && "${sha}" =~ ${sha_re} ]] ||
-      die "the PR lookup for ${branch} returned a bad row" "${pr_rule}" "${ask_fix}"
-    seen+="#${n} ${state} at ${sha:0:12}; "
-    if [[ "${state}" == merged && "${sha}" == "${tip}" ]]; then
-      merged="PR #${n} merged with head ${tip:0:12}"
-      break
-    fi
-  done <<<"${rows}"
-  [[ -n "${merged}" ]] ||
-    die "no merged PR has head ${tip:0:12} for ${branch} (closed PRs: ${seen:-none})" "${pr_rule}" \
-      "if the PR is open, wait until it merges; if the branch has commits after the merge, push them in a new PR" \
-      "${ask_fix}"
-fi
+pr_rule="a merged PR of ${WT_OWNER}/${WT_REPO} must have head ${branch} at ${tip:0:12}, the local tip"
+# On success the reader prints only the token; on failure, only a reason (never a secret).
+token=""
+if mint=$(app_token_mint "${WT_OWNER}" "${WT_REPO}" 2>&1); then token="${mint}"; fi
+[[ -n "${token}" ]] ||
+  die "cannot read PRs of ${WT_OWNER}/${WT_REPO}: no read-only App token (${mint:-no reason given})" "${pr_rule}" \
+    "check that the checks App is installed on ${WT_OWNER} and 1Password is unlocked" "${ask_fix}"
+mint=""
+url="${PRE_MERGE_GITHUB_API}/repos/${WT_OWNER}/${WT_REPO}/pulls?state=closed&per_page=100"
+url+="&head=${WT_OWNER}:${branch//\//%2F}"
+prs=$(_app_curl "${token}" "${url}") || prs=""
+token=""
+[[ -n "${prs}" ]] ||
+  die "the PR lookup for ${branch} in ${WT_OWNER}/${WT_REPO} failed" "${pr_rule}" \
+    "if the repo was renamed, update origin; ${ask_fix}"
+# Prints "<n> <head sha> <merged?>" per PR of this branch from this repo, or fails on any other shape.
+rows=$(jq -r --arg b "${branch}" --arg r "${WT_OWNER}/${WT_REPO}" '
+  if type != "array" then error("not an array") else .[] end
+  | select(.head.ref == $b
+      and ((.head.repo.full_name // "") | ascii_downcase) == ($r | ascii_downcase)
+      and ((.base.repo.full_name // "") | ascii_downcase) == ($r | ascii_downcase))
+  | "\(.number) \(.head.sha) \(if .merged_at == null then "unmerged" else "merged" end)"' \
+  <<<"${prs}" 2>/dev/null) ||
+  die "the PR lookup for ${branch} returned data this script cannot read" "${pr_rule}" "${ask_fix}"
+seen=""
+while read -r n sha state; do
+  [[ -n "${n:-}" ]] || continue
+  [[ "${n}" =~ ^[0-9]+$ && "${sha}" =~ ${sha_re} ]] ||
+    die "the PR lookup for ${branch} returned a bad row" "${pr_rule}" "${ask_fix}"
+  seen+="#${n} ${state} at ${sha:0:12}; "
+  if [[ "${state}" == merged && "${sha}" == "${tip}" ]]; then
+    merged="PR #${n} merged with head ${tip:0:12}"
+    break
+  fi
+done <<<"${rows}"
+[[ -n "${merged}" ]] ||
+  die "no merged PR has head ${tip:0:12} for ${branch} (closed PRs: ${seen:-none})" "${pr_rule}" \
+    "if the PR is open, wait until it merges; if the branch has commits after the merge, push them in a new PR" \
+    "${ask_fix}"
 
 # --- the writes: one worktree, then its branch, only if it has not moved ---
 for d in "${repo}/.claude" "${repo}/.claude/worktrees" "${path}"; do
