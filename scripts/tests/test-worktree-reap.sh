@@ -319,6 +319,39 @@ fgit -C "${rc1}" config --unset extensions.worktreeConfig
 STUB_CONFIG_RC=128 refuse "a config read failure" "${rc1}" w "cannot read the git config of ${rc1}"
 if [[ ! -e "${fixture}/pwned" ]]; then ok "no filter ran"; else bad "a filter ran"; fi
 
+# --- the one allowed filter: claude-config's iterm-home trio, exact names and values ---
+rc2="${dev}/rc2"
+make_repo "${rc2}" "git@github.com:smartwatermelon/rc2.git"
+make_wt "${rc2}" w claude/rc2-w
+# set_trio [clean] [smudge]: the three keys, with the real values unless overridden.
+set_trio() {
+  fgit -C "${rc2}" config filter.iterm-home.clean "${1:-${rc2}/scripts/normalize-iterm-home.sh}"
+  fgit -C "${rc2}" config filter.iterm-home.smudge "${2:-cat}"
+  fgit -C "${rc2}" config filter.iterm-home.required true
+}
+set_trio "${fixture}/evil.sh"
+refuse "iterm-home trio with a wrong clean value" "${rc2}" w \
+  "has config 'filter.iterm-home.clean' = '${fixture}/evil.sh'" "except claude-config's iterm-home trio"
+set_trio "${dev}/r1/scripts/normalize-iterm-home.sh"
+refuse "iterm-home clean pointing at another repo's script" "${rc2}" w "has config 'filter.iterm-home.clean'"
+set_trio "" "sh -c evil"
+refuse "iterm-home trio with a wrong smudge value" "${rc2}" w "has config 'filter.iterm-home.smudge' = 'sh -c evil'"
+set_trio
+fgit -C "${rc2}" config filter.iterm-home.process "evil"
+refuse "an extra iterm-home key beside the trio" "${rc2}" w "has config 'filter.iterm-home.process' = 'evil'"
+fgit -C "${rc2}" config --unset filter.iterm-home.process
+fgit -C "${rc2}" config filter.other.clean "evil"
+refuse "another filter beside the trio" "${rc2}" w "has config 'filter.other.clean' = 'evil'"
+fgit -C "${rc2}" config --unset filter.other.clean
+fgit -C "${rc2}" config include.path "${fixture}/inc"
+refuse "an include beside the trio" "${rc2}" w "has config 'include.path'"
+fgit -C "${rc2}" config --unset include.path
+fgit -C "${rc2}" config --unset filter.iterm-home.clean
+refuse "part of the trio only" "${rc2}" w "has only part of the iterm-home filter (2 of 3 keys)"
+set_trio
+merged_pr "${rc2}" w claude/rc2-w 21
+expect_reap "the exact iterm-home trio is allowed" "${rc2}" w claude/rc2-w "PR #21 merged"
+
 # --- refusals: owner ---
 for url in "git@github.com:someoneelse/r1.git" "git@evil.com:smartwatermelon/r1.git" \
   "https://github.com.evil/smartwatermelon/r1" "git@github.com:smartwatermelon/..git" \

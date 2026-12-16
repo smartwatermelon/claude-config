@@ -68,8 +68,11 @@ Wait for the background push task to complete before retrying.
   - the repo is a primary checkout directly under `~/Developer` with a real
     `.git` directory and an allowed origin owner (the create hook's rules);
   - the repo's own config (and `config.worktree`) has no `filter.*` and no
-    `include`, since those could run code outside the sandbox. claude-config's
-    own `filter.iterm-home` trips this, so its worktrees are refused for now;
+    `include`, since those could run code outside the sandbox. One exception,
+    decided 2026-12-16: claude-config's `iterm-home` filter is allowed by exact
+    name and value, all three keys (`clean` = `<repo>/scripts/normalize-iterm-home.sh`,
+    `smudge` = `cat`, `required` = `true`). Andrew accepts that its script is
+    agent-writable;
   - the worktree is a registered, unlocked, linked worktree on a `claude/`
     branch (`arich/` for beacon-biosignals), not origin's default branch,
     and its `.git` file and `.git/worktrees/<name>` point at each other;

@@ -90,9 +90,19 @@ cfg="${repo}/.git/config"
 # --- config the agent could write: no filters and no includes ---
 # A filter or include there could run code here, outside the sandbox.
 cfg_rule="no filter.* or include in the repo's own config (it could run code outside the sandbox)"
+cfg_rule+=", except claude-config's iterm-home trio, exact names and values"
+
+# The one allowed filter (Andrew, 2026-12-16): claude-config's iterm-home,
+# all three keys, local scope, these exact values.
+allowed_filter=(
+  "filter.iterm-home.clean ${repo}/scripts/normalize-iterm-home.sh"
+  "filter.iterm-home.smudge cat"
+  "filter.iterm-home.required true"
+)
+
 # check_config <where> <git command...>: refuses local or worktree-scope filter/include keys.
 check_config() {
-  local where="${1}" out line
+  local where="${1}" out line entry seen_filter=0 matched=() i
   shift
   out=$("$@" config --show-scope --get-regexp '^(filter|include|includeif)\.' 2>/dev/null) || {
     # exit 1 means no match; anything else is a lookup failure.
@@ -102,12 +112,26 @@ check_config() {
   while IFS= read -r line; do
     case "${line}" in
       local$'\t'* | worktree$'\t'*)
-        die "${where} has config '${line#*$'\t'}'" "${cfg_rule}" \
+        entry="${line#*$'\t'}"
+        if [[ "${line}" == local$'\t'filter.* ]]; then
+          for i in "${!allowed_filter[@]}"; do
+            if [[ "${entry}" == "${allowed_filter[${i}]}" && -z "${matched[${i}]:-}" ]]; then
+              matched[i]=1
+              seen_filter=$((seen_filter + 1))
+              continue 2
+            fi
+          done
+        fi
+        die "${where} has config '${entry%% *}' = '${entry#* }'" "${cfg_rule}" \
           "remove that key from ${cfg} (or config.worktree), or ask Andrew; the reap stays refused until then"
         ;;
       *) ;;
     esac
   done <<<"${out}"
+  # The allowed keys pass only as the whole trio.
+  [[ "${seen_filter}" -eq 0 || "${seen_filter}" -eq "${#allowed_filter[@]}" ]] ||
+    die "${where} has only part of the iterm-home filter (${seen_filter} of ${#allowed_filter[@]} keys)" "${cfg_rule}" \
+      "set all three iterm-home keys as in claude-config, or remove them; or ask Andrew"
 }
 check_config "${repo}" "${qgit[@]}" -C "${repo}"
 
