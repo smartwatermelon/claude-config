@@ -218,3 +218,15 @@ _drop_reviewed() {
     return 1
   fi
 }
+
+# An unquoted YAML value ends at " #", so a notice that names "(#732, #809)" reached bash cut off inside its quotes and
+# failed every PR that took the skip path. The fix PR itself cannot take that path, so this test is the only guard.
+@test "the workflow's skip notice survives YAML parsing as a complete shell command" {
+  local script
+  script="$(yq '.jobs.tests.steps[] | select(.name == "Note skipped suite") | .run' \
+    "${REPO_ROOT}/.github/workflows/tests.yml")"
+  [ -n "${script}" ]
+  [ "${script}" != "null" ]
+  bash -n <<<"${script}"
+  [[ "${script}" == *"#809"* ]]
+}
