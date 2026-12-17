@@ -270,6 +270,8 @@ _case "627: CDPATH= cd beside an exempt subdir denies" 2 "CDPATH changes where a
   "CDPATH=${TMP}/cdparent cd beacon && git commit -F ${TXT}"
 _case "627: export CDPATH then cd denies (gh)" 2 "CDPATH changes where a relative cd lands" "${PERSONAL}" \
   "export CDPATH=${TMP}/cdparent; cd beacon && gh pr create --title t --body-file ${TXT}"
+_case "627: export CD\\PATH (quoted name) then cd denies" 2 "CDPATH changes where a relative cd lands" "${PERSONAL}" \
+  "export CD\\PATH=${TMP}/cdparent; cd beacon && git commit -F ${TXT}"
 _case "627: CDPATH= cd to a missing dir denies" 2 "CDPATH changes where a relative cd lands" "${THIRD}" \
   "CDPATH=${TMP}/cdparent cd beacon && git commit -F ${TXT}"
 _case "627: CDPATH with no cd is not a destination" 0 "" "${PERSONAL}" \

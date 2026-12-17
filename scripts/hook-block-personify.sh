@@ -1133,7 +1133,7 @@ _destination_for_segment() {
   fi
   # #627: bash searches CDPATH before the cwd, so the hook may read the wrong dir. Inherited CDPATH is unseen.
   if ((CD_WORDS > 0)) &&
-    grep -qE '(^|[^A-Za-z0-9_])CDPATH([^A-Za-z0-9_]|$)' < <(printf '%s\n' "${_joined}" | tr '\n' ' '); then
+    grep -qE '(^|[^A-Za-z0-9_])CDPATH([^A-Za-z0-9_]|$)' < <(printf '%s\n' "${_joined}" | _unquote | tr '\n' ' '); then
     _deny_dest "CDPATH changes where a relative cd lands, and the hook cannot follow it; drop the cd and use git -C <absolute dir> or gh -R <owner/name>" "${surface}"
   fi
   base="${CD_DIR:-${hook_cwd}}"
