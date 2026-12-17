@@ -214,7 +214,7 @@ _curl_calls() {
 @test "no key: setup fault, curl never called, exit 1, override code issued" {
   run _run_full_diff
   [ "$status" -eq 1 ]
-  [[ "$output" == *"OpenAI review blocked: no key in Keychain service openai-reviewer-api-key. Install the OpenAI reviewer key (1Password item ORAK, field credential): OPENAI_REVIEWER_KEY_OP_REF='op://<vault>/ORAK/credential' bash ~/.claude/scripts/install-openai-reviewer-api-key.sh"* ]]
+  [[ "$output" == *"OpenAI review blocked: no key in Keychain service openai-reviewer-api-key. Run bash ~/.claude/scripts/install-openai-reviewer-api-key.sh to copy the key from 1Password (op://Automation/CODEX_REVIEWER/api key). On ARICH-MAC, add the key to the keychain by hand instead."* ]]
   grep -qF 'openai: BLOCKED (setup: no key in Keychain service openai-reviewer-api-key' "${EXPECTED_LOG}"
   [[ "$output" == *"override"* ]]
   [ "$(_curl_calls)" -eq 0 ]
