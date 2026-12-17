@@ -55,7 +55,8 @@
       "ssh -o BatchMode=yes -o ConnectTimeout=10 mimolette-ro *",
       "ssh -o BatchMode=yes -o ConnectTimeout=10 tilsit-ro *",
       "gh pr merge *",
-      "${HOME}/.claude/scripts/gate-review.sh *"
+      "${HOME}/.claude/scripts/gate-review.sh *",
+      "${HOME}/.claude/scripts/worktree-reap.sh *"
     ],
     "filesystem": {
       "denyRead": ["~/.config/gh-app-keys"],

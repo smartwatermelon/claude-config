@@ -49,7 +49,43 @@ Wait for the background push task to complete before retrying.
   some pipes) and any command whose cwd is the shared checkout. Run a script
   from the scratchpad with `bash <script>`, or split the command.
 - Leave with `ExitWorktree(action="keep")`. Never `remove`: post-merge cleanup
-  stays the raw git commands in Protocol 6.
+  stays the raw git commands in Protocol 6, or `worktree-reap.sh` below.
+
+## Removing a merged worktree (`worktree-reap.sh`)
+
+- Claude Code does not remove worktrees that subagents or earlier sessions
+  made, and a sandboxed `git worktree remove` cannot write the launch repo's
+  `.git/worktrees`. The reaper removes one such worktree outside the sandbox.
+- Run it as one bare Bash command, with absolute paths and nothing else:
+  `/Users/<you>/.claude/scripts/worktree-reap.sh /Users/<you>/Developer/<repo> <name>`.
+  Its `sandbox.excludedCommands` entry is `${HOME}/.claude/scripts/worktree-reap.sh *`,
+  with `${HOME}` written out by the build. A `~` form, a pipe, `cd`, `$(...)`
+  or a redirect may keep it sandboxed, and then it fails.
+- It removes `<repo>/.claude/worktrees/<name>` with `git worktree remove
+  --force`, then deletes its branch with `git update-ref -d` at the checked
+  tip. It does not pull: run `git -C <repo> pull --ff-only` after it.
+- It refuses, with `🛑 BLOCKED`, a Rule and a Fix, unless all of these hold:
+  - the repo is a primary checkout directly under `~/Developer` with a real
+    `.git` directory and an allowed origin owner (the create hook's rules);
+  - the repo's own config (and `config.worktree`) has no `filter.*` and no
+    `include`, since those could run code outside the sandbox. One exception,
+    decided 2026-12-16: claude-config's `iterm-home` filter is allowed by exact
+    name and value, all three keys (`clean` = `<repo>/scripts/normalize-iterm-home.sh`,
+    `smudge` = `cat`, `required` = `true`). Andrew accepts that its script is
+    agent-writable;
+  - the worktree is a registered, unlocked, linked worktree on a `claude/`
+    branch (`arich/` for beacon-biosignals), not origin's default branch,
+    and its `.git` file and `.git/worktrees/<name>` point at each other;
+  - it has no modified, staged or untracked files, and every submodule folder
+    is empty. Ignored files (build output, `node_modules`, `.env`) are deleted
+    with it;
+  - `origin/HEAD` is set, and the branch is not the one it names;
+  - nothing is lost: a merged PR of this repo had exactly this tip as its
+    head. A PR merged before more local commits is refused, and so is a
+    worktree with no commits and no PR (a sibling agent may be about to use it).
+- The PR check reads GitHub as the read-only checks App
+  (`hooks/lib-app-token.sh`). If 1Password is locked or the App is not on that
+  owner, it refuses.
 
 ## Read-only ssh to MIMOLETTE and TILSIT
 

@@ -301,7 +301,8 @@ fgit -C "${r1}" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
 # --- refusals: target ---
 mkdir -p "${r1}/.claude/worktrees/taken"
 refuse "existing path is refused" "$(input "${r1}" taken)" \
-  "path ${r1}/.claude/worktrees/taken already exists" 'pick another name' 'ask Andrew to remove it'
+  "path ${r1}/.claude/worktrees/taken already exists" 'pick another name' 'ask Andrew to remove it' \
+  "run ${fakehome}/.claude/scripts/worktree-reap.sh ${r1} taken"
 ln -s "${fixture}/nowhere" "${r1}/.claude/worktrees/dangling"
 refuse "existing dangling symlink at the path is refused" "$(input "${r1}" dangling)" \
   "path ${r1}/.claude/worktrees/dangling already exists" 'pick another name'
