@@ -300,6 +300,13 @@ record. A `review` destination needs clean lint plus Andrew's approval. An
   `gh api --input <json>`, `git tag -m`, `git notes`, `gh release --notes`.
   A follow-up PR (gate v3 PR 4, landing) adds more `gh` forms and blocks
   the GraphQL ready-for-review mutation; this list changes when it merges.
+- An unknown destination denies a gated command (#627). The hook denies when
+  a `cd` or `git -C` resolves to a directory that does not exist. A `-R` or
+  `repos/` value still routes by itself. The hook also denies when a command
+  holds both a `cd` and the word `CDPATH`, because bash may then pick another
+  directory. The deny tells the agent to retry with `git -C <absolute dir>`
+  or `gh -R <owner/name>`. A directory that exists but has no origin still
+  routes to the default rule.
 - The hook joins backslash-continued lines before it checks a command, so a
   body flag on a continuation line is gated with its verb. It does not join
   inside single quotes, heredoc bodies, or comments, where bash does not

@@ -262,6 +262,40 @@ _case "627: double-quoted --repo= denies" 2 "quoted -R or --repo" "${PERSONAL}" 
   "gh pr create \"--repo=beacon-biosignals/x\" --body-file ${TXT}"
 _case "627: -R as its own word still routes" 2 "no visual approval matches" "${PERSONAL}" \
   "gh pr edit 5 -R beacon-biosignals/x --body-file ${TXT}"
+# 627: CDPATH sends `cd beacon` to <parent>/beacon (a review repo), while the
+# hook would read the exempt checkout's own beacon/ subdirectory.
+mkdir -p "${TMP}/cdparent" "${PERSONAL}/beacon"
+_mkrepo "${TMP}/cdparent/beacon" beacon-biosignals/x
+_case "627: CDPATH= cd beside an exempt subdir denies" 2 "CDPATH changes where a relative cd lands" "${PERSONAL}" \
+  "CDPATH=${TMP}/cdparent cd beacon && git commit -F ${TXT}"
+_case "627: export CDPATH then cd denies (gh)" 2 "CDPATH changes where a relative cd lands" "${PERSONAL}" \
+  "export CDPATH=${TMP}/cdparent; cd beacon && gh pr create --title t --body-file ${TXT}"
+_case "627: CDPATH= cd to a missing dir denies" 2 "CDPATH changes where a relative cd lands" "${THIRD}" \
+  "CDPATH=${TMP}/cdparent cd beacon && git commit -F ${TXT}"
+_case "627: CDPATH with no cd is not a destination" 0 "" "${PERSONAL}" \
+  "CDPATH=${TMP}/cdparent git commit -F ${TXT}"
+_case "627: cd into a plain subdir of an exempt repo still passes" 0 "" "${PERSONAL}" \
+  "cd beacon && git commit -F ${TXT}"
+# 627: a cd or -C that resolves to a missing directory has no origin to read.
+_case "627: cd to a missing dir denies (commit)" 2 "does not exist" "${PERSONAL}" \
+  "cd nope && git commit -F ${TXT}"
+_case "627: cd to a missing dir; then commit denies" 2 "does not exist" "${PERSONAL}" \
+  "cd nope; git commit -F ${TXT}"
+_case "627: git -C a missing dir denies" 2 "does not exist" "${PERSONAL}" \
+  "git -C ${TMP}/nope commit -F ${TXT}"
+_case "627: relative -C to a missing dir denies" 2 "does not exist" "${PERSONAL}" \
+  "git -C nope commit -F ${TXT}"
+_case "627: gh from a missing cd dir denies" 2 "does not exist" "${PERSONAL}" \
+  "cd nope && gh pr create --title t --body-file ${TXT}"
+_case "627: gh -R from a missing cd dir still routes by -R" 2 "no visual approval matches" "${PERSONAL}" \
+  "cd nope && gh pr create -R beacon-biosignals/x --title t --body-file ${TXT}"
+_case "627: gh github.com URL from a missing cd dir denies" 2 "does not exist" "${PERSONAL}" \
+  "cd nope && gh pr comment https://github.com/twistedmelonman/y/pull/5 --body-file ${TXT}"
+# A checkout with no origin still routes to the default rule (review), not a deny.
+mkdir -p "${TMP}/noorigin"
+git -C "${TMP}/noorigin" init -q
+_case "627: existing dir with no origin still routes to review" 2 "no visual approval matches" "${TMP}" \
+  "git -C ${TMP}/noorigin commit -F ${TXT}"
 _case "title carrying -R cannot override a real -R" 2 "inside quoted text" "${PERSONAL}" \
   "gh pr create -R beacon-biosignals/x --title \"x -R twistedmelonman/y\" --body-file ${TXT}"
 _case "title carrying a github.com URL denies" 2 "inside quoted text" "${BEACON}" \
