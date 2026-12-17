@@ -8,8 +8,8 @@
 
 set -euo pipefail
 
-# The item keeps its CODEX_REVIEWER name; Codex itself cannot use credit-grant keys.
-OP_REF="${OPENAI_REVIEWER_KEY_OP_REF:-op://Automation/CODEX_REVIEWER/CODEX_REVIEWER}"
+# The item keeps its CODEX_REVIEWER name; its field is "api key". Codex itself cannot use credit-grant keys.
+OP_REF="${OPENAI_REVIEWER_KEY_OP_REF:-op://Automation/CODEX_REVIEWER/api key}"
 SERVICE="${OPENAI_REVIEWER_KEY_SERVICE:-openai-reviewer-api-key}"
 # Same account fallback as run-review.sh, so both name the same item.
 ACCOUNT="${USER:-$(id -un)}"
