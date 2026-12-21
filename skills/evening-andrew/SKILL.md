@@ -7,7 +7,8 @@ description: >
   question about the day, a schedule, or what got done is not a request for the summary —
   answer it directly instead. Gathers: Claude Code transcripts (Beacon projects only),
   GitHub (beacon-biosignals org, andrewmrich account), Asana, Slack, Google Calendar,
-  and the work issue tracker named in the private profile.
+  and the work issue tracker named in the private profile. When the profile names an
+  accomplishments log, also proposes entries for it and adds them only on Andrew's yes.
 ---
 
 # Evening Summary (Andrew)
@@ -288,6 +289,29 @@ rollup. Never delete anything else: not rollups, not `_index.md`, not any other 
 Recovery: Google Drive normally keeps deleted files in its trash for 30 days. A
 wrongly deleted daily note can be restored from there within that window.
 
+## Accomplishments log
+
+Runs only when the profile has an **Accomplishments log** field. No field → skip with
+no output.
+
+1. Resolve the path. `YYYY` in it means the current year, PT. File missing → say so in
+   one line and skip. Do not create it.
+2. Read the log. From today's Done items, pick the wins worth citing at review time: a
+   shipped outcome, a measured improvement, or an on-call or support response that
+   helped someone else. Support responses count even when small. Routine merges,
+   reviews, and chores do not. Skip any win the log already covers: search it for the
+   PR, task, or thread URL.
+3. Draft one entry per win in the format of the log's most recent entry: date, bold
+   outcome title, a short problem / action / result story, and an `Evidence:` line of
+   full URLs. Use only facts from gathered sources. Name a person only when a source
+   names them.
+4. In chat, after Blocked, show the drafts under **Brag book candidates** and ask
+   whether to add them. Never write them without Andrew's yes in this session.
+5. On yes: insert the entries in date order, bump the log's `updated:` field, and
+   change nothing else in the file.
+
+Nothing qualifies → omit the section.
+
 ## Voice
 
 Same as `/morning-andrew`. Observe. Don't command. Don't apologize. Don't pad. Don't narrate.
@@ -319,6 +343,8 @@ Register: something Andrew can read aloud at the morning huddle without editing.
   3. `topics/meetings/eod/_index.md`;
   4. the one `eod-series` line in `INDEX.md`;
   5. the one `eod/_index.md` line in `topics/meetings/_topic.md`;
-  6. deleting daily notes, only as the Rotation rules allow.
+  6. deleting daily notes, only as the Rotation rules allow;
+  7. entries Andrew approved, added to the profile's accomplishments log, as
+     Accomplishments log describes (wherever that file lives).
 
   Write, edit, or delete nothing else in `~/kb`.
