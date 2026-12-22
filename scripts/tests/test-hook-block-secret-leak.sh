@@ -352,6 +352,7 @@ echo
 echo "=== a broken guard blocks; it does not allow unchecked (salvaged from #814) ==="
 # Only exit 2 blocks. A failing python3 (detector) or jq stub must give exit 2.
 STUBS="$(mktemp -d)"
+trap 'rm -rf "${STUBS}"' EXIT
 # check_broken <description> <tool-to-stub> <stub-body>
 check_broken() {
   local desc="$1" tool="$2" body="$3" out rc
