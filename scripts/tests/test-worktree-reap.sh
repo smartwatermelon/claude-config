@@ -33,6 +33,9 @@ mkdir -p "${dev}" "${fixture}/bin"
 git_log="${fixture}/git.log"
 curl_log="${fixture}/curl.log"
 pulls="${fixture}/pulls.json"
+# The repo and compare answers; STUB_REPO_FAIL=1 or STUB_COMPARE_FAIL=1 makes one an HTTP error.
+repojson="${fixture}/repo.json"
+compare="${fixture}/compare.json"
 
 # --- the git stub: an allowlist of read-only forms runs real git; the rest is logged only ---
 stub="${fixture}/bin/git"
@@ -109,6 +112,15 @@ case "\${url}" in
     [[ "\${STUB_PULLS_FAIL:-}" == 1 ]] && exit 22
     if [[ -n "\${STUB_PULLS_TOUCH:-}" ]]; then printf 'late\n' >"\${STUB_PULLS_TOUCH}"; fi
     cat "${pulls}"
+    ;;
+  */compare/*)
+    [[ "\${STUB_COMPARE_FAIL:-}" == 1 ]] && exit 22
+    cat "${compare}"
+    ;;
+  */repos/*/*/*) exit 22 ;;
+  */repos/*/*)
+    [[ "\${STUB_REPO_FAIL:-}" == 1 ]] && exit 22
+    cat "${repojson}"
     ;;
   *) exit 22 ;;
 esac
@@ -244,6 +256,11 @@ if grep -qF 'https://api.invalid/repos/smartwatermelon/r1/pulls?state=closed&per
 else
   bad "PR lookup URL: $(cat "${curl_log}")"
 fi
+if [[ "$(grep -c '^CURL ' "${curl_log}")" -eq 3 ]] && ! grep -qE '/compare/|/repos/smartwatermelon/r1$' "${curl_log}"; then
+  ok "a merged PR is enough: no repo or compare lookup"
+else
+  bad "merged-PR path made extra calls: $(cat "${curl_log}")"
+fi
 make_wt "${r1}" slashy claude/fix/slashy
 merged_pr "${r1}" slashy claude/fix/slashy 11
 expect_reap "a branch with slashes is looked up URL-encoded" "${r1}" slashy claude/fix/slashy "PR #11 merged"
@@ -270,10 +287,77 @@ expect_reap "run through a symlink: the libs are found by the real path" \
   "${r1}" vialink claude/vialink "PR #12 merged"
 SCRIPT="${saved}"
 
-# A fresh worktree with no commits and no PR stays: a sibling agent may be about to use it.
+# --- proof 2: no merged PR, but the tip is already on GitHub's default branch ---
+
+# compare_says <status> <ahead_by> <total_commits> <merge base sha>: the compare answer.
+compare_says() {
+  jq -n --arg s "${1}" --argjson a "${2}" --argjson t "${3}" --arg m "${4}" \
+    '{status: $s, ahead_by: $a, behind_by: 0, total_commits: $t, merge_base_commit: {sha: $m}, commits: [], files: []}' >"${compare}"
+}
+printf '{"full_name":"smartwatermelon/r1","default_branch":"main"}\n' >"${repojson}"
+
+# An unused worktree (as Agent isolation leaves it): the tip is origin/main.
 make_wt "${r1}" fresh
+ftip="$(fgit -C "${r1}" rev-parse refs/heads/claude/fresh-abcdef12)"
 printf '[]\n' >"${pulls}"
-refuse "a clean worktree with no commits and no PR" "${r1}" fresh "no merged PR has head" "closed PRs: none"
+compare_says identical 0 0 "${ftip}"
+expect_reap "an unused worktree whose tip is on the default branch: removed" \
+  "${r1}" fresh claude/fresh-abcdef12 "tip ${ftip:0:12} is already on smartwatermelon/r1 main"
+if grep -qF "https://api.invalid/repos/smartwatermelon/r1/compare/main...${ftip}?per_page=1" "${curl_log}" &&
+  grep -qE ' https://api\.invalid/repos/smartwatermelon/r1$' "${curl_log}"; then
+  ok "proof 2 reads the default branch from GitHub, then compares it with the full tip sha"
+else
+  bad "proof 2 URLs: $(cat "${curl_log}")"
+fi
+
+# The default branch moved on after the worktree was made: behind is still contained.
+make_wt "${r1}" behind
+btip="$(fgit -C "${r1}" rev-parse refs/heads/claude/behind-abcdef12)"
+compare_says behind 0 0 "${btip}"
+expect_reap "a tip behind the default branch: removed" "${r1}" behind claude/behind-abcdef12 "is already on smartwatermelon/r1 main"
+
+# A worktree with a commit that never merged: each wrong compare answer is refused.
+make_wt "${r1}" ahead
+fgit -C "${r1}/.claude/worktrees/ahead" commit -q --allow-empty -m work
+atip="$(fgit -C "${r1}" rev-parse refs/heads/claude/ahead-abcdef12)"
+mtip="$(fgit -C "${r1}" rev-parse refs/remotes/origin/main)"
+compare_says ahead 1 1 "${mtip}"
+refuse "a tip ahead of the default branch" "${r1}" ahead "no merged PR has head ${atip:0:12}" "closed PRs: none" \
+  "tip ${atip:0:12} is not on smartwatermelon/r1 main (compare: ahead, 1 ahead)" "or GitHub shows that tip already on"
+compare_says diverged 1 1 "${mtip}"
+refuse "a tip diverged from the default branch" "${r1}" ahead "(compare: diverged, 1 ahead)"
+compare_says behind 1 0 "${atip}"
+refuse "behind, but ahead_by is not 0" "${r1}" ahead "(compare: behind, 1 ahead)"
+compare_says identical 0 1 "${atip}"
+refuse "identical, but total_commits is not 0" "${r1}" ahead "(compare: identical, 0 ahead)"
+compare_says identical 0 0 "${mtip}"
+refuse "identical, but the merge base is another commit" "${r1}" ahead "(compare: identical, 0 ahead)"
+compare_says identical "0" 0 "short"
+refuse "a merge base that is not a sha" "${r1}" ahead "the compare of ${atip:0:12} with main returned data"
+printf '{"status":"identical","ahead_by":"0","total_commits":0,"merge_base_commit":{"sha":"%s"}}\n' "${atip}" >"${compare}"
+refuse "ahead_by as a string" "${r1}" ahead "returned data this script cannot read"
+printf 'not json\n' >"${compare}"
+refuse "unparseable compare data" "${r1}" ahead "the compare of ${atip:0:12} with main returned data this script cannot read"
+printf '[]\n' >"${compare}"
+refuse "a compare answer that is not an object" "${r1}" ahead "returned data this script cannot read"
+STUB_COMPARE_FAIL=1 refuse "a tip GitHub does not know (404)" "${r1}" ahead "GitHub cannot compare ${atip:0:12} with main"
+
+# The default branch must come from GitHub and match origin/HEAD.
+compare_says identical 0 0 "${atip}"
+printf '{"default_branch":"trunk"}\n' >"${repojson}"
+refuse "GitHub's default branch differs from origin/HEAD" "${r1}" ahead \
+  "GitHub's default branch 'trunk' is not origin/HEAD's 'main'" "remote set-head origin -a"
+printf '{"message":"Moved Permanently","url":"https://api.invalid/repositories/1"}\n' >"${repojson}"
+refuse "a repo answer with no default_branch (renamed repo)" "${r1}" ahead "default branch for smartwatermelon/r1 is unreadable"
+printf '{"default_branch":"feat/x"}\n' >"${repojson}"
+refuse "a default branch with a slash" "${r1}" ahead "is unreadable or not a plain name ('feat/x')"
+printf 'not json\n' >"${repojson}"
+refuse "unparseable repo data" "${r1}" ahead "is unreadable or not a plain name"
+STUB_REPO_FAIL=1 refuse "the repo lookup fails" "${r1}" ahead "the lookup of smartwatermelon/r1's default branch failed"
+printf '{"full_name":"smartwatermelon/r1","default_branch":"main"}\n' >"${repojson}"
+if ! grep -qE '/compare/' "${curl_log}"; then ok "no compare runs when the repo lookup fails"; else bad "compare ran after a failed repo lookup"; fi
+# From here on, proof 2 says "ahead" unless a case sets it.
+compare_says ahead 1 1 "${mtip}"
 
 # --- refusals: arguments ---
 refuse "no arguments" "" - "1 arguments" "exactly two"

@@ -1044,6 +1044,19 @@ write_group() { mkdir -p "${SRC}/groups" && cat >"${SRC}/groups/$1.json"; }
     '[.sandbox.excludedCommands[] | select(contains("worktree-reap"))] == [$e]' "${OUT}" >/dev/null
 }
 
+@test "repo sources: every host build turns the unsandboxed retry off" {
+  local src="${BATS_TEST_DIRNAME}/../machine-settings" f host
+  jq -e '.sandbox.allowUnsandboxedCommands == false' "${src}/base.json" >/dev/null
+  mkdir -p "${FAKE_HOME}/Library/CloudStorage/GoogleDrive-x@example.com/My Drive/Claude Handoff"
+  for f in "${src}"/hosts/*.json; do
+    host="${f##*/}"
+    host="${host%.json}"
+    MACHINE_SETTINGS_HOST="${host}" run build --src "${src}"
+    [ "${status}" -eq 0 ]
+    jq -e '.sandbox.allowUnsandboxedCommands == false' "${OUT}" >/dev/null
+  done
+}
+
 @test "repo sources: ASIAGO also excludes ssh to romano, and the build has no broad ssh/rsync/scp" {
   local src="${BATS_TEST_DIRNAME}/../machine-settings"
   jq -e '.sandbox.excludedCommands | index("ssh dsadmin@romano.local *") != null' \
