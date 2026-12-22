@@ -52,7 +52,32 @@ Wait for the background push task to complete before retrying.
   some pipes) and any command whose cwd is the shared checkout. Run a script
   from the scratchpad with `bash <script>`, or split the command.
 - Leave with `ExitWorktree(action="keep")`. Never `remove`: post-merge cleanup
-  stays the raw git commands in Protocol 6, or `worktree-reap.sh` below.
+  is the `gh pr merge` cleanup and `worktree-reap.sh`, both below.
+- Raw `git worktree add` and `git worktree remove` fail in the sandbox, which
+  makes `.git/worktrees` read-only. Do not use them. Make worktrees with the
+  name form, as Protocol 1 says.
+- For a repo that is not the launch repo, `cd /abs/clone` in an earlier Bash
+  call. The name form makes the worktree in the repo of the session's cwd.
+  The hook does not fetch: run `git -C /abs/clone fetch origin` first. The
+  slug rule and the allowed owners are in `scripts/lib-worktree.sh`.
+- To use a worktree that another session or agent made, `cd` to its clone,
+  then call the path form. Sandboxed merge, commit and push worked there
+  (verified 2026-12-22 on ASIAGO).
+- A subagent can work in a worktree that the main session made with the name
+  form and then left with `keep`. Use `git -C <literal path>`. Sandboxed
+  `git add` and `git commit`, with the reviewers, worked (verified 2026-12-22
+  on ASIAGO).
+- Agent `isolation: "worktree"` makes
+  `<launch repo>/.claude/worktrees/agent-<id>` on `claude/agent-<id>-<sid8>`
+  through the same hook. Sandboxed git writes worked there (verified
+  2026-12-22 on ASIAGO). It targets only the launch repo.
+- Claude Code did not remove that `agent-<id>` worktree after the agent
+  finished. `worktree-reap.sh` refuses a worktree with no merged PR. An unused
+  one has no sandbox-safe cleanup yet: ask Andrew.
+- Seen 2026-12: while the main session is inside a worktree, running
+  subagents' Bash calls stall. Enter, do the work, and exit while agents are
+  idle.
+- Not verified on MIMOLETTE or TILSIT.
 
 ## `gh pr merge` removes the PR's worktree
 
@@ -101,6 +126,19 @@ Wait for the background push task to complete before retrying.
 - The PR check reads GitHub as the read-only checks App
   (`hooks/lib-app-token.sh`). If 1Password is locked or the App is not on that
   owner, it refuses.
+
+## pnpm in the sandbox: operation lock
+
+- `ERR_PNPM_STORE_DIR_OPEN_OPERATION_LOCK ... Operation not permitted` comes
+  from pnpm's operation lock in `/tmp`, not from the store.
+- Give pnpm a runtime folder under `$TMPDIR`:
+
+  ```bash
+  mkdir -p -m 700 "$TMPDIR/pnpm-rt"
+  XDG_RUNTIME_DIR="$TMPDIR/pnpm-rt" npx --yes pnpm@<ver> install --lockfile-only --ignore-scripts --dir /abs/workspace
+  ```
+
+- Verified 2026-12-22 on ASIAGO.
 
 ## Read-only ssh to MIMOLETTE and TILSIT
 

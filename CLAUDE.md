@@ -69,16 +69,18 @@ Always use `git -C /absolute/path`, package-manager `--dir`/`--filter` with an a
 
 ### Protocol 1: Never Commit to Main
 
-Never commit, push or merge on main. Never switch branches in a repo's primary checkout — other sessions share it (a hook denies it, #792). Branch in a worktree, with raw git, in every repo:
+Never commit, push or merge on main. Never switch branches in a repo's primary checkout — other sessions share it (a hook denies it, #792). Branch in a worktree that the `WorktreeCreate` hook makes, in every repo of an owner the hook allows. Raw `git worktree add` fails in the sandbox. The main session makes it:
 
 ```
-git -C /abs/repo fetch origin
-git -C /abs/repo worktree add --no-track -b claude/<type>-<description>-<session-id> .claude/worktrees/<name> origin/main
+git -C /abs/repo fetch origin                      # the hook does not fetch
+cd /abs/repo                                       # own Bash call; only for a repo that is not the launch repo
+EnterWorktree(name="<type>-<description>")         # makes /abs/repo/.claude/worktrees/<name> from origin/HEAD
 git -C /abs/repo/.claude/worktrees/<name> rev-parse --show-toplevel   # REQUIRED before any other git command there; must print that path
 git -C <worktree> push origin <branch>; gh pr create --head <branch>   # no -u
+ExitWorktree(action="keep")                        # then cd back to the launch repo
 ```
 
-Work and commit only in the worktree. On main? Stop and make a worktree. `--no-track` and no `-u` keep `.git/config` unwritten; the sandbox protects it in the launch repo, and a tracking write there fails the add part-way.
+The hook sets the branch name: `claude/<name>-<first 8 of the session id>`. Work and commit only in the worktree. On main? Stop and make a worktree. No `-u`: it writes `.git/config`, which the sandbox protects. Details: `GOTCHAS.md`.
 
 ---
 
@@ -138,20 +140,12 @@ After pushing you are NOT DONE. Do not abandon the PR. Poll with `bash ~/.claude
 Investigate, fix, commit, push and open PRs autonomously. The only hard stop is before merge.
 
 - Surface every new PR in the same reply: repo, number, URL, one line on what it does.
-- **Merge** only with `gh pr merge <N> --squash --delete-branch`, after green CI and handled review findings. It checks `merge-lock-policy.conf` and gets Andrew's second factor itself. If it prints `Not merged`, report that line as is. Do not ask for approval in advance, predict the policy, or retry unless told. Exempt repos (an org with its own approval process, or a personally owned repo) still need green CI and the pre-merge review. Where an org has its own approval process, agents never merge; Andrew merges in the GitHub UI after that approval.
+- **Merge** only with `gh pr merge <N> --squash --delete-branch`, after green CI and handled review findings. Run it bare, in its own Bash call, after a `cd /abs/repo` call. Never `cd ... && gh pr merge`. It checks `merge-lock-policy.conf` and gets Andrew's second factor itself. If it prints `Not merged`, report that line as is. Do not ask for approval in advance, predict the policy, or retry unless told. Exempt repos (an org with its own approval process, or a personally owned repo) still need green CI and the pre-merge review. Where an org has its own approval process, agents never merge; Andrew merges in the GitHub UI after that approval.
 - "Merge it" does not authorize skipping CI or review.
 - If `gh pr merge` fails, report it and ask Andrew to merge. Never use REST, GraphQL or other workarounds (hooks block them).
 - **`Closes #N` fires from the commit message**, not just the PR body — squash-merge prefills from it. Decide what a PR closes before writing the commit; use "Advances #N" for a partial fix. To undo one, strip it from BOTH the commit (`git commit --amend` plus force-push) and the PR body, or reopen the issue after the merge. Checking which fired: `CHECKLISTS.md`.
 - Off-org PRs (owner not `smartwatermelon`, `nightowlstudiollc`, `twistedmelonman`) are forced to draft by `gh-wrapper.sh`. Expected; do not work around it. Only the human promotes them.
-- **Post-merge cleanup**, only when `gh pr view <N> --json state,headRefName` shows `MERGED` and `git -C <worktree> status --porcelain` is empty:
-
-```bash
-git -C /abs/repo worktree remove --force .claude/worktrees/<name>
-git -C /abs/repo update-ref -d refs/heads/<branch>   # no .git/config write, unlike branch -D
-git -C /abs/repo pull                                # primary checkout stays on main
-```
-
-  Otherwise leave the worktree and say why. Never switch, reset or clean the primary checkout.
+- **Post-merge cleanup**, only when `gh pr view <N> --json state,headRefName` shows `MERGED`. A bare merge run in the clone removes the head branch's worktree and local branch. Check `git -C /abs/repo worktree list`. If the worktree is still there and `git -C <worktree> status --porcelain` is empty, run the reaper as one bare command: `/Users/<you>/.claude/scripts/worktree-reap.sh /abs/repo <name>`. Then run `git -C /abs/repo pull --ff-only`; the primary checkout stays on main. If the worktree has changes, leave it and say why. Never switch, reset or clean the primary checkout.
 
 ---
 
@@ -174,8 +168,8 @@ Name anything unresolved or unchecked. Never report a gate as passed without che
 
 - **Plans execute subagent-driven by default** — a fresh subagent per task or commit boundary. Do not ask; override only when Andrew says "inline", "execute in this session" or "don't use subagents".
 - **On the top-tier model, coordinate; delegate the work.** When the main session runs on the most capable model (now Fable), Andrew wants a coordinator. Split the work into tasks and give each to an Agent on a lower tier, with `model` set: `haiku` to find and read, `sonnet` to make a specified change, `opus` to design, debug or review. Keep the plan, the briefs, the checks on what agents report, the decisions and the talk with Andrew. Do a task yourself only when it is less work than its brief. Subagents do their task and do not delegate further. Details: `~/.claude/docs/CUSTOM_AGENTS.md` ("Coordinator mode").
-- **Parallel agents get one worktree each**, made with the Protocol 1 command; give each agent its literal path. A shared checkout is not isolation.
-- **To commit in a worktree inside the sandbox**, enter it with `EnterWorktree(path=<worktree>)` (never the name form) and leave with `ExitWorktree(action="keep")`, never `remove`. Details: `GOTCHAS.md`.
+- **Parallel agents get one worktree each.** The main session makes each one through the hook (Protocol 1) and gives the agent its literal path. For the launch repo only, Agent `isolation: "worktree"` also works. A shared checkout is not isolation.
+- **To work in an existing worktree**, `cd` to its clone, then `EnterWorktree(path=<abs worktree>)`. Leave with `ExitWorktree(action="keep")`, never `remove`. Do this while no agents run. Details: `GOTCHAS.md`.
 - **Write file paths in chat as absolute** (`/Users/arich/...` or `~/...`); iTerm2 turns a bare `word/word.ext` into a dead URL. `file:line` refs and code blocks are exempt.
 - **Never reference a work item by bare ID in chat** (Asana GID, PR/issue number, SHA). Use a markdown link labeled with its title; fetch the real URL (`permalink_url`, `gh ... --json url`). Bare IDs are fine in tool calls, trailers and code blocks.
 - **Chat replies use ASD-STE100 where practical** (rules: `~/.claude/skills/asd-ste100/SKILL.md`). A preference, not a protocol: applying it needs no skill invocation, and do not re-edit prose already sent. Invoke the skill only to rewrite a specific text on request. Commits, PRs, issues, comments and docs keep their own conventions. Accuracy wins over STE.
