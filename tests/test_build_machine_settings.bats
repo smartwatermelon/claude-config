@@ -1031,6 +1031,19 @@ write_group() { mkdir -p "${SRC}/groups" && cat >"${SRC}/groups/$1.json"; }
     | all(.[]; . as $x | $e | index($x) != null)' "${src}/base.json" >/dev/null
 }
 
+@test "repo sources: the worktree reaper is excluded once, start-anchored, with only a final *" {
+  local src="${BATS_TEST_DIRNAME}/../machine-settings" entries
+  # Every entry naming the reaper, in base.json and every host file.
+  entries="$(jq -r '[.sandbox.excludedCommands? // empty | .[] | select(type == "string")
+    | select(contains("worktree-reap"))] | .[]' "${src}/base.json" "${src}"/hosts/*.json)"
+  [ "${entries}" = "\${HOME}/.claude/scripts/worktree-reap.sh *" ]
+  mkdir -p "${FAKE_HOME}/Library/CloudStorage/GoogleDrive-x@example.com/My Drive/Claude Handoff"
+  MACHINE_SETTINGS_HOST="ASIAGO" run build --src "${src}"
+  [ "${status}" -eq 0 ]
+  jq -e --arg e "${FAKE_HOME}/.claude/scripts/worktree-reap.sh *" \
+    '[.sandbox.excludedCommands[] | select(contains("worktree-reap"))] == [$e]' "${OUT}" >/dev/null
+}
+
 @test "repo sources: every host build turns the unsandboxed retry off" {
   local src="${BATS_TEST_DIRNAME}/../machine-settings" f host
   jq -e '.sandbox.allowUnsandboxedCommands == false' "${src}/base.json" >/dev/null

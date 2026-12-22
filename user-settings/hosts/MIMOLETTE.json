@@ -16,7 +16,8 @@
     "cloudflare@claude-plugins-official": true,
     "sentry@claude-plugins-official": true,
     "cc-plugin-tips@builtin": false,
-    "cc-plugin-verbs@builtin": false
+    "cc-plugin-verbs@builtin": false,
+    "personify@personify": true
   },
   "modelSettings": {
     "claude-fable-5": {
@@ -50,5 +51,13 @@
       "autoCompactWindow": "auto"
     }
   },
-  "model": "fable"
+  "model": "fable",
+  "extraKnownMarketplaces": {
+    "personify": {
+      "source": {
+        "repo": "smartwatermelon/personify",
+        "source": "github"
+      }
+    }
+  }
 }

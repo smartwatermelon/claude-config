@@ -300,6 +300,13 @@ record. A `review` destination needs clean lint plus Andrew's approval. An
   `gh api --input <json>`, `git tag -m`, `git notes`, `gh release --notes`.
   A follow-up PR (gate v3 PR 4, landing) adds more `gh` forms and blocks
   the GraphQL ready-for-review mutation; this list changes when it merges.
+- An unknown destination denies a gated command (#627). The hook denies when
+  a `cd` or `git -C` resolves to a directory that does not exist. A `-R` or
+  `repos/` value still routes by itself. The hook also denies when a command
+  holds both a `cd` and the word `CDPATH`, because bash may then pick another
+  directory. The deny tells the agent to retry with `git -C <absolute dir>`
+  or `gh -R <owner/name>`. A directory that exists but has no origin still
+  routes to the default rule.
 - The hook joins backslash-continued lines before it checks a command, so a
   body flag on a continuation line is gated with its verb. It does not join
   inside single quotes, heredoc bodies, or comments, where bash does not
@@ -469,7 +476,7 @@ This enforcement exists because of two incidents on 2026-02-24:
   - Dispute: Andrew replies `override <code>` (`CODE-REVIEW.md`). No Claude arbiter rules on an OpenAI finding.
   - Settings: `review.openaiTimeout` (pre-push, default 300, floor 120), `review.openaiCommitTimeout` (commit, default 180, floor 120), `review.openaiMaxOutputTokens` (default 16000, floor 8000). The diff cap is fixed. Nothing is retried. The timeout notice tells the agent to ask Andrew to raise the key; the guard below denies the agent that write.
   - Guard: `hook-block-no-verify.sh` denies these agent forms: a `REVIEW_OPENAI_*` assignment; and a `git config` write, `--unset`, `set` or `unset` subcommand, section remove or rename, or `git -c` of a `review.openai*` key. A read passes, with or without a redirection (`git config review.openaiTimeout 2>/dev/null || echo 300`). It is a regex guard, not a guarantee. Known gaps: `GIT_CONFIG_COUNT` and `GIT_CONFIG_KEY_n` env overrides, direct edits of `.git/config`, `bash -c` strings, variable-built commands, a quoted value that looks like a redirection, and Write or Edit tool writes. The review cache (`.git/claude-review-cache/`, Claude's and OpenAI's) is not guarded: deleting a cached FAIL re-rolls it, and writing a PASS skips the call.
-  - Key setup, once per machine: `OPENAI_REVIEWER_KEY_OP_REF='op://<vault>/ORAK/credential' bash ~/.claude/scripts/install-openai-reviewer-api-key.sh` copies the key to Keychain service `openai-reviewer-api-key`. Not `codex review`: OpenAI refuses Codex usage on an org with the credit grant (`codex_byok_restricted_by_api_credit_promo`).
+  - Key setup, once per machine: `bash ~/.claude/scripts/install-openai-reviewer-api-key.sh` copies the key from `op://Automation/CODEX_REVIEWER/api key` to Keychain service `openai-reviewer-api-key`. On ARICH-MAC, add the key to the keychain by hand instead. Not `codex review`: OpenAI refuses Codex usage on an org with the credit grant (`codex_byok_restricted_by_api_credit_promo`).
 - Reviewer keys in the Keychain: `claude-reviewer-api-key` (from `scripts/install-reviewer-api-key.sh`) and `openai-reviewer-api-key` (from `scripts/install-openai-reviewer-api-key.sh`). Rotate a key only by re-running its installer, never in Keychain Access. Keychain Access saves the item with partition list `apple:` only, and `/usr/bin/security` (`apple-tool:`) then cannot read it. The 10s read timeout also kills the access dialog before Always Allow can save (#846). When an item exists but cannot be read, the review prints one line naming the fix: `security set-generic-password-partition-list -S apple-tool:,apple: -s <service>` in a terminal, or re-run the installer. The Anthropic review then runs on the subscription; the OpenAI pass is a setup fault and blocks.
 - Timeouts: `review.timeout` (default 120s) covers the reviewers and the single-pass arbiter. The chunked-path arbiter reads files, so it has its own `review.arbiterTimeout` (default 300s, or `review.timeout` if larger). When it times out, the per-file block stands and the log line reads `arbiter: FAIL (<file>) - timed out after Ns, no ruling`.
 - Size limits: `review.maxLines` (default 1000) is the full-review ceiling; above it, review is chunked per file. Above `review.skipThreshold` (default 2500) the commit is blocked and must be split.

@@ -1131,6 +1131,11 @@ _destination_for_segment() {
   if [[ "${QUOTED_PASS}" -eq 1 && "${CD_WORDS}" -gt 0 ]]; then
     _deny_dest "a cd combined with a quoted ; && || or | leaves the destination unclear; use git -C <dir> or gh -R <owner/name> so it is explicit" "${surface}"
   fi
+  # #627: bash searches CDPATH before the cwd, so the hook may read the wrong dir. Inherited CDPATH is unseen.
+  if ((CD_WORDS > 0)) &&
+    grep -qE '(^|[^A-Za-z0-9_])CDPATH([^A-Za-z0-9_]|$)' < <(printf '%s\n' "${_joined}" | _unquote | tr '\n' ' '); then
+    _deny_dest "CDPATH changes where a relative cd lands, and the hook cannot follow it; drop the cd and use git -C <absolute dir> or gh -R <owner/name>" "${surface}"
+  fi
   base="${CD_DIR:-${hook_cwd}}"
   DEST_DIR="${base}"
   DEST_REPO=""
@@ -1178,6 +1183,10 @@ _destination_for_segment() {
       ;;
     *) _deny "internal error: unknown destination kind '${kind}'" "${surface}" ;;
   esac
+  # #627: a missing dir has no origin to read. A dir with no origin still routes; -R alone needs no dir.
+  if [[ ! -d "${DEST_DIR}" ]] && [[ -z "${DEST_REPO}" || "${DEST_ALSO_CWD}" -eq 1 ]]; then
+    _deny_dest "the destination directory ${DEST_DIR} does not exist (a cd or -C that the hook resolved to a missing path), so its repository cannot be read; if the command creates it, run that part in its own call first" "${surface}"
+  fi
 }
 
 # The shared tail of every file form: the path must be absolute, exist, and

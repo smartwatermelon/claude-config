@@ -487,7 +487,7 @@ openai_review_start() {
     _openai_set_outcome "${_openai_dir}" setup
   elif [[ -z "${REVIEW_OPENAI_KEY}" ]]; then
     # Names the key, not a vault: the 1Password vault differs between machines.
-    _openai_set_outcome "${_openai_dir}" setup "no key in Keychain service ${REVIEW_OPENAI_KEY_SERVICE}. Install the OpenAI reviewer key (1Password item ORAK, field credential): OPENAI_REVIEWER_KEY_OP_REF='op://<vault>/ORAK/credential' bash ~/.claude/scripts/install-openai-reviewer-api-key.sh"
+    _openai_set_outcome "${_openai_dir}" setup "no key in Keychain service ${REVIEW_OPENAI_KEY_SERVICE}. Run bash ~/.claude/scripts/install-openai-reviewer-api-key.sh to copy the key from 1Password (op://Automation/CODEX_REVIEWER/api key). On ARICH-MAC, add the key to the keychain by hand instead."
   elif ! command -v "${REVIEW_OPENAI_CURL_BIN}" >/dev/null 2>&1; then
     _openai_set_outcome "${_openai_dir}" setup "${REVIEW_OPENAI_CURL_BIN} not found"
   elif ((${#DIFF} > REVIEW_OPENAI_MAX_DIFF_BYTES)); then
