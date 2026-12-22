@@ -36,9 +36,12 @@ Wait for the background push task to complete before retrying.
 
 ## EnterWorktree inside the sandbox
 
-- Never use the name form (`EnterWorktree(name=...)`). It names branches
-  `worktree-<name>` and leaves metadata the sandbox will not let
-  `git worktree prune` delete. A hook denies it (#885).
+- The name form (`EnterWorktree(name=...)`) makes the worktree through the
+  `WorktreeCreate` hook, `hook-worktree-create.sh` (#947). The hook runs
+  outside the sandbox. It makes `<repo>/.claude/worktrees/<name>` on branch
+  `claude/<name>-<first 8 of the session id>`, from `origin/HEAD`. Sandboxed
+  `git add`, commit and push work there (verified 2026-12-22 on ASIAGO, in a
+  main session).
 - Since Claude Code 2.1.323 the sandbox blocks commits in a launch-repo
   worktree the session was not started in or given. Other repos' worktrees
   commit without it (verified 2026-11-16 in claude-config). The path form
@@ -50,6 +53,18 @@ Wait for the background push task to complete before retrying.
   from the scratchpad with `bash <script>`, or split the command.
 - Leave with `ExitWorktree(action="keep")`. Never `remove`: post-merge cleanup
   stays the raw git commands in Protocol 6, or `worktree-reap.sh` below.
+
+## `gh pr merge` removes the PR's worktree
+
+- After a `--delete-branch` merge run inside a clone, `gh` itself removes the
+  head branch's linked worktree, then the local branch. With `-R owner/repo`
+  it does no local cleanup.
+- Run the merge as one bare Bash command, after a `cd` to the clone in an
+  earlier call: `gh pr merge <N> --squash --delete-branch`. Its
+  `sandbox.excludedCommands` entry is `gh pr merge *`.
+- The form `cd <clone> && gh pr merge ...` ran sandboxed on 2026-12-22. There
+  the removal failed part-way and deleted tracked files from the worktree.
+  Restore them with `git -C <worktree> restore <files>`, then run the reaper.
 
 ## Removing a merged worktree (`worktree-reap.sh`)
 
