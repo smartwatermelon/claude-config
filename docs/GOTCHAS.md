@@ -95,10 +95,14 @@ Wait for the background push task to complete before retrying.
     is empty. Ignored files (build output, `node_modules`, `.env`) are deleted
     with it;
   - `origin/HEAD` is set, and the branch is not the one it names;
-  - nothing is lost: a merged PR of this repo had exactly this tip as its
-    head. A PR merged before more local commits is refused, and so is a
-    worktree with no commits and no PR (a sibling agent may be about to use it).
-- The PR check reads GitHub as the read-only checks App
+  - nothing is lost, by one of two proofs. First: a merged PR of this repo had
+    exactly this tip as its head. A PR merged before more local commits is refused.
+  - Second, checked only when no merged PR matches: the tip has no commits of
+    its own. GitHub's compare must show it on the default branch.
+  - GitHub's default branch must also be the one `origin/HEAD` names.
+- The second proof covers a worktree that Agent `isolation: "worktree"` made
+  and the agent never used. Make sure no running agent still uses it.
+- Both checks read GitHub as the read-only checks App
   (`hooks/lib-app-token.sh`). If 1Password is locked or the App is not on that
   owner, it refuses.
 

@@ -6,10 +6,10 @@
 # can write .git/worktrees. It refuses all it cannot prove safe.
 
 # Removes only <repo>/.claude/worktrees/<name> on a claude/ or arich/
-# branch, when the worktree is clean and its tip is merged.
+# branch, when the worktree is clean and nothing on it would be lost.
 
-# Merged: a merged PR of this repo has the local tip as its head,
-# read from GitHub as the read-only checks App.
+# Nothing lost, read from GitHub as the checks App: a merged PR has
+# the local tip as its head, or the tip is on the default branch.
 
 # No fetch, no pull, no rm. Every refusal exits 1: BLOCKED, Rule, Fix.
 
@@ -238,9 +238,10 @@ check_unchanged() {
 }
 check_unchanged
 
-# --- nothing lost: a merged PR of this repo has the local tip as its head ---
+# --- nothing lost, proof 1: a merged PR of this repo has the local tip as its head ---
 merged=""
-pr_rule="a merged PR of ${WT_OWNER}/${WT_REPO} must have head ${branch} at ${tip:0:12}, the local tip"
+pr_rule="nothing is lost: a merged PR of ${WT_OWNER}/${WT_REPO} has head ${branch} at ${tip:0:12}, the local tip,"
+pr_rule+=" or GitHub shows that tip already on the repo's default branch"
 # On success the reader prints only the token; on failure, only a reason (never a secret).
 token=""
 if mint=$(app_token_mint "${WT_OWNER}" "${WT_REPO}" 2>&1); then token="${mint}"; fi
@@ -251,7 +252,6 @@ mint=""
 url="${PRE_MERGE_GITHUB_API}/repos/${WT_OWNER}/${WT_REPO}/pulls?state=closed&per_page=100"
 url+="&head=${WT_OWNER}:${branch//\//%2F}"
 prs=$(_app_curl "${token}" "${url}") || prs=""
-token=""
 [[ -n "${prs}" ]] ||
   die "the PR lookup for ${branch} in ${WT_OWNER}/${WT_REPO} failed" "${pr_rule}" \
     "if the repo was renamed, update origin; ${ask_fix}"
@@ -275,10 +275,52 @@ while read -r n sha state; do
     break
   fi
 done <<<"${rows}"
-[[ -n "${merged}" ]] ||
-  die "no merged PR has head ${tip:0:12} for ${branch} (closed PRs: ${seen:-none})" "${pr_rule}" \
+
+# no_proof <why> [fix...]: neither proof holds; names both.
+no_proof() {
+  local why="${1}"
+  shift
+  token=""
+  die "no merged PR has head ${tip:0:12} for ${branch} (closed PRs: ${seen:-none}), and ${why}" "${pr_rule}" "$@" \
     "if the PR is open, wait until it merges; if the branch has commits after the merge, push them in a new PR" \
     "${ask_fix}"
+}
+
+# --- proof 2, only if proof 1 found none: the tip has no commits of its own ---
+
+# GitHub shows the tip in the default branch. GitHub names that branch, and origin/HEAD must agree.
+if [[ -z "${merged}" ]]; then
+  origin_default="${base#refs/remotes/origin/}"
+  repo_json=$(_app_curl "${token}" "${PRE_MERGE_GITHUB_API}/repos/${WT_OWNER}/${WT_REPO}") || repo_json=""
+  [[ -n "${repo_json}" ]] ||
+    no_proof "the lookup of ${WT_OWNER}/${WT_REPO}'s default branch failed" "if the repo was renamed, update origin"
+  default=$(jq -r 'if type == "object" and (.default_branch | type) == "string" then .default_branch
+    else error("no default_branch") end' <<<"${repo_json}" 2>/dev/null) || default=""
+  [[ "${default}" =~ ^[A-Za-z0-9._-]+$ && "${default}" != *..* ]] ||
+    no_proof "GitHub's default branch for ${WT_OWNER}/${WT_REPO} is unreadable or not a plain name ('${default}')"
+  [[ "${default}" == "${origin_default}" ]] ||
+    no_proof "GitHub's default branch '${default}' is not origin/HEAD's '${origin_default}'" \
+      "run: git -C ${repo} remote set-head origin -a, then run the reap again"
+  # Equivalent to git log <default>..<tip>: nothing ahead means the tip is reachable from the default branch.
+  cmp=$(_app_curl "${token}" \
+    "${PRE_MERGE_GITHUB_API}/repos/${WT_OWNER}/${WT_REPO}/compare/${default}...${tip}?per_page=1") || cmp=""
+  [[ -n "${cmp}" ]] ||
+    no_proof "GitHub cannot compare ${tip:0:12} with ${default} (the tip was never pushed, or the lookup failed)"
+  # Prints "<status> <ahead_by> <total_commits> <merge base sha>", or fails on any other shape.
+  row=$(jq -r 'if type == "object" and (.status | type) == "string" and (.ahead_by | type) == "number"
+      and (.total_commits | type) == "number" and (.merge_base_commit.sha | type) == "string"
+    then "\(.status) \(.ahead_by) \(.total_commits) \(.merge_base_commit.sha)" else error("bad shape") end' \
+    <<<"${cmp}" 2>/dev/null) || row=""
+  read -r cstatus ahead total mbase <<<"${row}" || true
+  [[ -n "${row}" && "${mbase:-}" =~ ${sha_re} ]] ||
+    no_proof "the compare of ${tip:0:12} with ${default} returned data this script cannot read"
+  if [[ "${cstatus}" =~ ^(identical|behind)$ && "${ahead}" == 0 && "${total}" == 0 && "${mbase}" == "${tip}" ]]; then
+    merged="tip ${tip:0:12} is already on ${WT_OWNER}/${WT_REPO} ${default}"
+  else
+    no_proof "tip ${tip:0:12} is not on ${WT_OWNER}/${WT_REPO} ${default} (compare: ${cstatus}, ${ahead} ahead)"
+  fi
+fi
+token=""
 
 # --- the writes: one worktree, then its branch, only if it has not moved ---
 for d in "${repo}/.claude" "${repo}/.claude/worktrees" "${path}"; do
