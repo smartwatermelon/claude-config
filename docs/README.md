@@ -104,6 +104,7 @@ Location: `~/.claude/docs/GOTCHAS.md`
 
 - PATH-shim hash-table trap, submodule merge trap, amend stray branch
 - EnterWorktree details inside the sandbox
+- pnpm's operation lock inside the sandbox
 - claude-config deploy, dev-mode and health notes
 
 **Read when:**
