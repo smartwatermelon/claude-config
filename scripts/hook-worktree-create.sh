@@ -19,7 +19,9 @@ set -euo pipefail
 GIT_BIN="${GIT_BIN:-git}"
 
 # Keep the caller's git environment out of every call below.
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
+# As worktree-reap.sh; without GIT_CONFIG_COUNT, KEY_n/VALUE_n are unread.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_NAMESPACE
 
 # Name and owner rules: lib-worktree.sh, shared with worktree-reap.sh.
 
@@ -104,6 +106,17 @@ common_real=$(cd -P -- "${common}" 2>/dev/null && pwd -P) || common_real=""
 [[ "${common_real}" == "${repo}/.git" ]] ||
   die "git dir ${common} resolves to ${common_real:-nothing}, not ${repo}/.git" "${repo_rule}" \
     "replace it with a normal clone at ${dev}/<dir>"
+
+# --- repo config: the checkout below must run no filter the agent could set ---
+cfg_rc=0
+wt_check_config "${repo}" "${qgit[@]}" -C "${repo}" || cfg_rc=$?
+case "${cfg_rc}" in
+  0) ;;
+  2) die "cannot read the git config of ${repo}" "${WT_CFG_RULE}" "ask Andrew" ;;
+  3) die "${repo} ${WT_CFG_BAD}" "${WT_CFG_RULE}" "${WT_CFG_PART_FIX}" ;;
+  *) die "${repo} ${WT_CFG_BAD}" "${WT_CFG_RULE}" \
+    "remove that key from ${repo}/.git/config (or config.worktree), or ask Andrew" ;;
+esac
 
 # --- the owner, from the raw config value ---
 # Agent sessions may see a rewritten URL (insteadOf); this reads the stored one.
