@@ -5,6 +5,19 @@
 set -euo pipefail
 unset CDPATH
 
+# Only exit 2 blocks a PreToolUse call, so any other failure here becomes 2.
+# EXIT, not ERR: ERR misses unbound variables.
+_dispatcher_exit() {
+  local rc=$?
+  if [ "${rc}" -ne 0 ] && [ "${rc}" -ne 2 ]; then
+    printf '🛑 BLOCKED: hook-block-all.sh itself failed (exit %s), so no guard checked this command.\n' "${rc}" >&2
+    printf 'This is a guard failure, not a policy denial. The command was not run.\n' >&2
+    printf 'Report it to Andrew with the exit code. Do not retry the command in another form.\n' >&2
+    exit 2
+  fi
+}
+trap _dispatcher_exit EXIT
+
 # The hooks below use bash 4+ builtins (mapfile, ${var,,}). `env bash` gives
 # whatever bash is first on the PATH Claude Code was launched with, and without
 # Homebrew on that PATH it is macOS /bin/bash 3.2: hook-block-git-worktree.sh
@@ -15,14 +28,18 @@ unset CDPATH
 # which python3 or gh a hook finds. This must run before stdin is read: exec
 # hands the same stdin to the new process.
 if ((BASH_VERSINFO[0] < 4)); then
+  # A candidate that fails to exec falls through to the next. Bash 3.2 needs set +e for that, and drops the EXIT trap.
+  set +e
+  shopt -s execfail
   for candidate in /opt/homebrew/opt/bash/bin/bash /usr/local/opt/bash/bin/bash \
     /opt/homebrew/bin/bash /usr/local/bin/bash; do
     if [[ -x "${candidate}" ]]; then
       PATH="${candidate%/*}:${PATH}" exec "${candidate}" "$0" "$@"
     fi
   done
-  printf 'hook-block-all.sh: bash %s is too old and no bash 4+ was found; block hooks did not run\n' "${BASH_VERSION}" >&2
-  exit 1
+  printf '🛑 BLOCKED: hook-block-all.sh: bash %s is too old and no bash 4+ was found, so no guard checked this command.\n' "${BASH_VERSION}" >&2
+  printf 'This is a guard failure, not a policy denial. The command was not run. Report it to Andrew.\n' >&2
+  exit 2
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -77,6 +94,17 @@ if ((${#missing[@]} > 0)); then
   exit 2
 fi
 
+# The hook's own status, not the pipeline's: a hook may exit without reading stdin, and printf's SIGPIPE is no failure.
 for name in "${REQUIRED_HOOKS[@]}"; do
-  printf '%s\n' "${input}" | "${SCRIPT_DIR}/${name}" || exit $?
+  rc=0
+  printf '%s\n' "${input}" 2>/dev/null | "${SCRIPT_DIR}/${name}" || rc=${PIPESTATUS[1]}
+  if ((rc == 0)); then
+    continue
+  fi
+  if ((rc != 2)); then
+    printf '🛑 BLOCKED: guard %s failed (exit %s), so it did not check this command.\n' "${name}" "${rc}" >&2
+    printf 'This is a guard failure, not a policy denial. The command was not run.\n' >&2
+    printf 'Report it to Andrew with the hook name and exit code. Do not retry the command in another form.\n' >&2
+  fi
+  exit 2
 done

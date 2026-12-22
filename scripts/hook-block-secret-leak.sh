@@ -26,8 +26,15 @@
 
 set -euo pipefail
 
+# A broken guard blocks: only exit 2 stops a PreToolUse call, so exit 1 would let the command run unchecked.
+guard_failed() {
+  printf '🛑 BLOCKED: secret-leak hook: %s, so this command was not checked for secrets.\n' "$1" >&2
+  printf 'This is a guard failure, not a policy denial. The command was not run. Report it to Andrew.\n' >&2
+  exit 2
+}
+
 input=$(cat)
-cmd=$(printf '%s\n' "${input}" | jq -r '.tool_input.command // empty')
+cmd=$(printf '%s\n' "${input}" | jq -r '.tool_input.command // empty') || guard_failed "jq could not read the hook input"
 
 [[ -n "${cmd}" ]] || exit 0
 
@@ -35,15 +42,8 @@ cmd=$(printf '%s\n' "${input}" | jq -r '.tool_input.command // empty')
 # child of this hook (which the Bash tool invokes with the same env the command
 # would get). The command text is passed on stdin, never as an argument -- an
 # argument would be visible in `ps` to any local process.
-verdict=$(printf '%s' "${cmd}" | python3 "$(dirname "${BASH_SOURCE[0]}")/hook-block-secret-leak.py") || {
-  # Detector failure must not wedge every Bash call, but it must not be silent
-  # either -- a guard that quietly stops guarding is the worst outcome. Exit 1
-  # is non-blocking (the command still runs) AND surfaces stderr, unlike exit 0
-  # whose stderr is discarded.
-  printf '⚠️  secret-leak hook: detector failed to run; command allowed UNCHECKED.\n' >&2
-  printf '   Secrets in this command would not have been caught.\n' >&2
-  exit 1
-}
+verdict=$(printf '%s' "${cmd}" | python3 "$(dirname "${BASH_SOURCE[0]}")/hook-block-secret-leak.py") ||
+  guard_failed "the detector failed to run"
 
 [[ -n "${verdict}" ]] || exit 0
 
