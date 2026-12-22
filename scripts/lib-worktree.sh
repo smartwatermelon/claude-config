@@ -42,3 +42,56 @@ wt_parse_origin() {
   printf -v WT_REPO '%s' "${repo}"
   printf -v WT_PREFIX '%s' "${prefix}"
 }
+
+# --- config an agent could write: no filters and no includes ---
+# A filter or include there could run code outside the sandbox.
+export WT_CFG_RULE WT_CFG_BAD WT_CFG_PART_FIX
+printf -v WT_CFG_RULE '%s' "no filter.* or include in the repo's own config (it could run code outside the sandbox)"
+WT_CFG_RULE+=", except claude-config's iterm-home trio, exact names and values"
+printf -v WT_CFG_PART_FIX '%s' 'set all three iterm-home keys as in claude-config, or remove them; or ask Andrew'
+
+# wt_check_config <repo> <git command...>: local and worktree scope.
+# 0 clean; 1 bad key, 3 part trio (WT_CFG_BAD says); 2 unreadable.
+
+# The one allowed filter (Andrew, 2026-12-16): claude-config's iterm-home,
+# all three keys, local scope, these exact values.
+wt_check_config() {
+  local repo="${1}" out line entry seen=0 matched=() i allowed
+  shift
+  allowed=(
+    "filter.iterm-home.clean ${repo}/scripts/normalize-iterm-home.sh"
+    "filter.iterm-home.smudge cat"
+    "filter.iterm-home.required true"
+  )
+  printf -v WT_CFG_BAD '%s' ""
+  out=$("$@" config --show-scope --get-regexp '^(filter|include|includeif)\.' 2>/dev/null) || {
+    # exit 1 means no match; anything else is a lookup failure.
+    [[ $? -eq 1 ]] && return 0
+    return 2
+  }
+  while IFS= read -r line; do
+    case "${line}" in
+      local$'\t'* | worktree$'\t'*)
+        entry="${line#*$'\t'}"
+        if [[ "${line}" == local$'\t'filter.* ]]; then
+          for i in "${!allowed[@]}"; do
+            if [[ "${entry}" == "${allowed[${i}]}" && -z "${matched[${i}]:-}" ]]; then
+              matched[i]=1
+              seen=$((seen + 1))
+              continue 2
+            fi
+          done
+        fi
+        printf -v WT_CFG_BAD "has config '%s' = '%s'" "${entry%% *}" "${entry#* }"
+        return 1
+        ;;
+      *) ;;
+    esac
+  done <<<"${out}"
+  # The allowed keys pass only as the whole trio.
+  if [[ "${seen}" -ne 0 && "${seen}" -ne "${#allowed[@]}" ]]; then
+    printf -v WT_CFG_BAD 'has only part of the iterm-home filter (%s of %s keys)' "${seen}" "${#allowed[@]}"
+    return 3
+  fi
+  return 0
+}

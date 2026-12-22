@@ -337,6 +337,89 @@ fgit -C "${r9}" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/gone
 refuse "origin/HEAD to a missing ref is refused" "$(input "${r9}" ok-name)" \
   "points at refs/remotes/origin/gone, which is not a commit" "git -C ${r9} remote set-head origin -a"
 
+# --- the caller's git config environment is ignored ---
+# The origin check reads the repo's value, not one set by env.
+fgit -C "${r1}" config remote.origin.url "git@github.com:someoneelse/r1.git"
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.url GIT_CONFIG_VALUE_0="git@github.com:smartwatermelon/r1.git" \
+  refuse "GIT_CONFIG_COUNT cannot set the origin" "$(input "${r1}" env-origin)" \
+  "origin git@github.com:someoneelse/r1.git of ${r1}"
+GIT_CONFIG_PARAMETERS="'remote.origin.url'='git@github.com:smartwatermelon/r1.git'" \
+  refuse "GIT_CONFIG_PARAMETERS cannot set the origin" "$(input "${r1}" env-origin)" \
+  "origin git@github.com:someoneelse/r1.git of ${r1}"
+fgit -C "${r1}" config remote.origin.url "git@github.com:smartwatermelon/r1.git"
+
+# --- repo config: no filters, no includes ---
+# r10 has a tracked file that .gitattributes sends through the "evil" filter.
+r10="${dev}/r10"
+make_repo "${r10}" "git@github.com:smartwatermelon/r10.git"
+printf '* filter=evil\n' >"${r10}/.gitattributes"
+printf 'x\n' >"${r10}/file"
+fgit -C "${r10}" add .gitattributes file
+fgit -C "${r10}" commit -q -m files
+fgit -C "${r10}" update-ref refs/remotes/origin/main HEAD
+cfg_rule='no filter.* or include'
+fgit -C "${r10}" config filter.evil.smudge "touch ${fixture}/pwned; cat"
+refuse "a filter smudge in the repo config is refused" "$(input "${r10}" f1)" \
+  "has config 'filter.evil.smudge'" "${cfg_rule}" "remove that key"
+# A real add, to show the filter does not run (the marker stays absent).
+: >"${stub_log}"
+rc=0
+out="$(input "${r10}" real-filter | HOME="${fakehome}" GIT_BIN="${stub}" STUB_REAL=1 "${HOOK}" 2>/dev/null)" || rc=$?
+if [[ "${rc}" -ne 0 && -z "${out}" && ! -e "${fixture}/pwned" ]]; then
+  ok "real add: a repo filter is refused before checkout and never runs"
+else
+  bad "real add with a repo filter (exit ${rc}, out ${out}, marker $([[ -e "${fixture}/pwned" ]] && echo made || echo absent))"
+fi
+fgit -C "${r10}" config --unset filter.evil.smudge
+fgit -C "${r10}" config filter.evil.process "touch ${fixture}/pwned"
+refuse "a filter process in the repo config is refused" "$(input "${r10}" f2)" \
+  "has config 'filter.evil.process'" "${cfg_rule}"
+fgit -C "${r10}" config --unset filter.evil.process
+printf '[filter "evil"]\n\tsmudge = touch %s/pwned; cat\n' "${fixture}" >"${fixture}/inc"
+fgit -C "${r10}" config include.path "${fixture}/inc"
+refuse "an include in the repo config is refused" "$(input "${r10}" f3)" \
+  "has config 'include.path'" "${cfg_rule}"
+fgit -C "${r10}" config --unset include.path
+fgit -C "${r10}" config "includeIf.gitdir:${r10}/.path" "${fixture}/inc"
+refuse "an includeIf in the repo config is refused" "$(input "${r10}" f4)" \
+  "has config 'includeif.gitdir:" "${cfg_rule}"
+fgit -C "${r10}" config --unset "includeIf.gitdir:${r10}/.path"
+fgit -C "${r10}" config extensions.worktreeConfig true
+fgit -C "${r10}" config --worktree filter.evil.smudge "touch ${fixture}/pwned; cat"
+refuse "a filter in config.worktree is refused" "$(input "${r10}" f5)" \
+  "has config 'filter.evil.smudge'" "${cfg_rule}"
+fgit -C "${r10}" config --worktree --unset filter.evil.smudge
+fgit -C "${r10}" config --unset extensions.worktreeConfig
+# A filter set through the environment would dodge a scope check; it is cleared first.
+: >"${stub_log}"
+rc=0
+out="$(input "${r10}" env-filter | HOME="${fakehome}" GIT_BIN="${stub}" STUB_REAL=1 \
+  GIT_CONFIG_PARAMETERS="'filter.evil.smudge'='touch ${fixture}/pwned-env; cat'" "${HOOK}" 2>/dev/null)" || rc=$?
+if [[ "${rc}" -eq 0 && "${out}" == "${r10}/.claude/worktrees/env-filter" && ! -e "${fixture}/pwned-env" ]]; then
+  ok "real add: a filter in GIT_CONFIG_PARAMETERS does not run"
+else
+  bad "real add with an env filter (exit ${rc}, out ${out}, marker $([[ -e "${fixture}/pwned-env" ]] && echo made || echo absent))"
+fi
+
+# The one allowed filter: claude-config's iterm-home trio, exact names and values.
+set_trio() {
+  fgit -C "${r10}" config filter.iterm-home.clean "${1:-${r10}/scripts/normalize-iterm-home.sh}"
+  fgit -C "${r10}" config filter.iterm-home.smudge "${2:-cat}"
+  fgit -C "${r10}" config filter.iterm-home.required true
+}
+set_trio
+expect_add "the iterm-home trio is allowed" \
+  "$(input "${r10}" trio)" "${r10}" trio claude/trio-abcdef12
+set_trio "" "sh -c evil"
+refuse "the trio with a wrong smudge is refused" "$(input "${r10}" trio2)" \
+  "has config 'filter.iterm-home.smudge' = 'sh -c evil'" "except claude-config's iterm-home trio"
+set_trio
+fgit -C "${r10}" config --unset filter.iterm-home.required
+refuse "part of the trio is refused" "$(input "${r10}" trio3)" \
+  "has only part of the iterm-home filter (2 of 3 keys)"
+fgit -C "${r10}" config --remove-section filter.iterm-home
+if [[ ! -e "${fixture}/pwned" && ! -e "${fixture}/pwned-env" ]]; then ok "no filter ran"; else bad "a filter ran"; fi
+
 # --- a failed add fails the hook, with no path printed ---
 : >"${stub_log}"
 rc=0
