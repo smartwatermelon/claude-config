@@ -44,8 +44,9 @@ make_stubs() {
   done
 }
 
+# The command goes to jq on stdin: Linux caps one argument at 128 KiB.
 make_input() {
-  jq -nc --arg c "$1" '{tool_name:"Bash", tool_input:{command:$c}}'
+  printf '%s' "$1" | jq -Rsc '{tool_name:"Bash", tool_input:{command:.}}'
 }
 
 # run_dispatcher <command-text>: sets RC, OUT, ERR, NCALLS
@@ -139,6 +140,9 @@ echo "=== stdin the hook did not read is not a failure ==="
 big="$(head -c 200000 /dev/zero | tr '\0' 'a')"
 make_stubs 'exit 0'
 run_dispatcher "echo ${big}"
+if (($(wc -c <"${TMP}/in") < 150000)); then
+  bad "the 200 KB input reached the dispatcher" "input is $(wc -c <"${TMP}/in") bytes"
+fi
 expect "a hook allows without reading 200 KB of input: exit 0, all run" 0 "${ALL}"
 
 make_stubs 'echo "STUB-DENY unread" >&2; exit 2'

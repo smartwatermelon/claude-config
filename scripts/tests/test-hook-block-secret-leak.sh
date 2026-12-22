@@ -372,7 +372,6 @@ check_broken() {
 check_broken "detector crashes (python3 exits 1): blocked" python3 'cat >/dev/null; exit 1'
 check_broken "detector missing (python3 exits 127): blocked" python3 'cat >/dev/null; exit 127'
 check_broken "input cannot be parsed (jq exits 5): blocked" jq 'cat >/dev/null; exit 5'
-rm -rf "${STUBS}"
 
 echo
 echo "======================================="

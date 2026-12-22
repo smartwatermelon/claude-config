@@ -9,6 +9,7 @@ unset CDPATH
 # EXIT, not ERR: ERR misses unbound variables.
 _dispatcher_exit() {
   local rc=$?
+  set +e
   if [ "${rc}" -ne 0 ] && [ "${rc}" -ne 2 ]; then
     printf '🛑 BLOCKED: hook-block-all.sh itself failed (exit %s), so no guard checked this command.\n' "${rc}" >&2
     printf 'This is a guard failure, not a policy denial. The command was not run.\n' >&2
