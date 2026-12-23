@@ -190,7 +190,7 @@ entries are omitted here.
    - Not covered: `git reset --hard`, `git rebase`, `git bisect`, `bash -c`/`eval` strings, command substitution (`$(...)`, backticks), a command after a single `&`, aliases and variables.
 6. `hook-block-personify.sh` (text gate, below)
 7. `hook-check-commit-message.py`
-8. `hook-block-merge-lock-authorize.sh`
+8. `hook-block-merge-lock-authorize.sh` (also `guard-skip skip`: a crashed guard blocks unless Andrew's 30-minute skip names it, `docs/HUMAN-BYPASS.md` section 7)
 9. `hook-block-pr-approve.sh` (`gh pr review --approve`, REST review writes, GraphQL review mutations: Andrew's approval is the lock under the `review` policy outcome)
 10. `hook-block-api-merge.sh`
 11. `hook-block-gh-auth.sh` (`gh auth token|switch|login|logout|refresh|git-credential` and `status -t`: these reach gh's keyring token)

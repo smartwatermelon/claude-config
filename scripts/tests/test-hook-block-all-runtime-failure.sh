@@ -161,7 +161,91 @@ ERR="$(cat "${TMP}/err")"
 NCALLS=0
 [[ -f "${CALLS}" ]] && NCALLS="$(wc -l <"${CALLS}" | tr -d ' ')"
 expect "reading the input fails: exit 2, no hook runs" 2 0 \
-  "🛑 BLOCKED" "hook-block-all.sh" "guard failure, not a policy denial"
+  "🛑 BLOCKED" "hook-block-all.sh" "guard failure, not a policy denial" "claude-config-deploy"
+
+echo "=== a human skip lets one crashed guard pass ==="
+GUARD_SKIP="${SCRIPT_DIR}/../hooks/guard-skip.sh"
+SKIPS="${TMP}/.claude/merge-locks/guard-skips"
+# forge_skip <hook> <file body>: a skip file written by hand, not by the command.
+forge_skip() {
+  mkdir -p "${SKIPS}"
+  rm -f "${SKIPS}/$1.skip"
+  printf '%s' "$2" >"${SKIPS}/$1.skip"
+  chmod 600 "${SKIPS}/$1.skip"
+}
+clear_skips() { rm -rf "${SKIPS}"; }
+NOW="$(date +%s)"
+
+make_stubs 'cat >/dev/null; exit 1'
+clear_skips
+run_dispatcher "git status"
+expect "crash, no skip: exit 2 and the owner's skip command" 2 "${STOP}" \
+  "guard-skip.sh skip ${BAD}" "Agent: stop" "Do not run the command below"
+
+HOME="${TMP}" bash "${GUARD_SKIP}" skip "${BAD}" "test" >/dev/null 2>&1
+run_dispatcher "git status"
+expect "crash with a valid skip: exit 0, the chain continues" 0 "${ALL}" \
+  "${BAD}" "skip" "min"
+
+make_stubs 'cat >/dev/null; echo "STUB-DENY skipped" >&2; exit 2'
+run_dispatcher "git status"
+expect "a policy deny with a valid skip still blocks" 2 "${STOP}" "STUB-DENY skipped"
+
+make_stubs 'cat >/dev/null; exit 1'
+clear_skips
+HOME="${TMP}" bash "${GUARD_SKIP}" skip "${NAMES[FAIL_AT + 1]}" "test" >/dev/null 2>&1
+run_dispatcher "git status"
+expect "crash with a skip for a different hook: exit 2" 2 "${STOP}" "🛑 BLOCKED"
+
+forge_skip "${BAD}" "HOOK=${BAD}"$'\n'"TIMESTAMP=$((NOW - 1900))"$'\n'
+run_dispatcher "git status"
+expect "crash with an expired skip: exit 2" 2 "${STOP}" "🛑 BLOCKED"
+
+forge_skip "${BAD}" "HOOK=${BAD}"$'\n'"TIMESTAMP=$((NOW + 3600))"$'\n'
+run_dispatcher "git status"
+expect "crash with a future-dated skip: exit 2" 2 "${STOP}" "🛑 BLOCKED"
+
+forge_skip "${BAD}" "HOOK=hook-block-other.sh"$'\n'"TIMESTAMP=${NOW}"$'\n'
+run_dispatcher "git status"
+expect "crash with a skip whose HOOK field names another hook: exit 2" 2 "${STOP}" "🛑 BLOCKED"
+
+forge_skip "${BAD}" "HOOK=${BAD}"$'\n'
+run_dispatcher "git status"
+expect "crash with a skip that has no timestamp: exit 2" 2 "${STOP}" "🛑 BLOCKED"
+
+# Bash arithmetic on this string would run the command substitution.
+forge_skip "${BAD}" "HOOK=${BAD}"$'\n'"TIMESTAMP=a[\$(touch ${TMP}/pwned)]"$'\n'
+run_dispatcher "git status"
+expect "crash with a non-numeric timestamp: exit 2" 2 "${STOP}" "🛑 BLOCKED"
+if [[ -e "${TMP}/pwned" ]]; then
+  bad "a timestamp is never evaluated as code" "the substitution ran"
+else
+  ok "a timestamp is never evaluated as code"
+fi
+
+forge_skip "${BAD}" "HOOK=${BAD}"$'\n'"TIMESTAMP=${NOW}"$'\n'
+chmod 666 "${SKIPS}/${BAD}.skip"
+run_dispatcher "git status"
+expect "crash with a world-writable skip file: exit 2" 2 "${STOP}" "🛑 BLOCKED"
+
+forge_skip real "HOOK=${BAD}"$'\n'"TIMESTAMP=${NOW}"$'\n'
+ln -sf "${SKIPS}/real.skip" "${SKIPS}/${BAD}.skip"
+run_dispatcher "git status"
+expect "crash with a skip file that is a symlink: exit 2" 2 "${STOP}" "🛑 BLOCKED"
+
+# A guard that protects the skip state: a hand-made skip for it is ignored.
+SAVED_FAIL_AT=${FAIL_AT}
+for i in "${!NAMES[@]}"; do
+  [[ "${NAMES[i]}" == hook-block-gate-dir-write.sh ]] && FAIL_AT=${i}
+done
+make_stubs 'cat >/dev/null; exit 1'
+clear_skips
+forge_skip hook-block-gate-dir-write.sh "HOOK=hook-block-gate-dir-write.sh"$'\n'"TIMESTAMP=${NOW}"$'\n'
+run_dispatcher "git status"
+expect "a crash of a guard that protects the skip state cannot be skipped" 2 "$((FAIL_AT + 1))" \
+  "cannot be skipped" "claude-config-deploy"
+FAIL_AT=${SAVED_FAIL_AT}
+clear_skips
 
 echo "=== no bash 4+ to re-exec under ==="
 # Needs bash 3.x at /bin/bash (macOS). The copy's candidates do not exist.

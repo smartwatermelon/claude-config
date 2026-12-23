@@ -26,3 +26,12 @@ if grep -qE 'merge-lock(\.sh)?[[:space:]]+(authorize|auth|tui)([[:space:]]|$)' <
   printf 'Merge approval is not an agent task. Run gh pr merge <N> --squash --delete-branch and report its result as is.\n' >&2
   exit 2
 fi
+
+# guard-skip.sh skip lets a crashed guard pass; only Andrew grants it. Quotes and backslashes are dropped first.
+unquoted=$(tr -d "\"'\\\\" <<<"$cmd")
+if grep -qE 'guard-skip(\.sh)?[[:space:]]+skip([[:space:]]|$)' <<<"$unquoted"; then
+  printf '%s BLOCKED GUARD-SKIP: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ || true)" "$cmd" >>"${HOME}/.claude/blocked-commands.log" || true
+  printf '🛑 BLOCKED: guard-skip.sh skip is a human-only action.\n' >&2
+  printf 'Stop and report the failed guard to Andrew. He runs the skip in his own terminal.\n' >&2
+  exit 2
+fi
