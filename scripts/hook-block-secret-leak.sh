@@ -22,15 +22,14 @@
 # its exit code is non-blocking and the output is already in the transcript by
 # the time it sees it. There is no un-leaking.
 #
-# Exit 0 = allow, exit 2 = block (PreToolUse contract).
+# Exit 0 = allow, exit 2 = block (PreToolUse contract). Exit 1 = this guard failed; the dispatcher blocks.
 
 set -euo pipefail
 
-# A broken guard blocks: only exit 2 stops a PreToolUse call, so exit 1 would let the command run unchecked.
+# A broken guard exits 1, not 2: hook-block-all.sh blocks any exit but 0 or 2, and only that crash can be skipped.
 guard_failed() {
-  printf '🛑 BLOCKED: secret-leak hook: %s, so this command was not checked for secrets.\n' "$1" >&2
-  printf 'This is a guard failure, not a policy denial. The command was not run. Report it to Andrew.\n' >&2
-  exit 2
+  printf 'secret-leak hook: %s, so this command was not checked for secrets.\n' "$1" >&2
+  exit 1
 }
 
 input=$(cat)

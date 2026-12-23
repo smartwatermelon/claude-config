@@ -244,7 +244,6 @@ crash it. Keep the window short, and clear the skip once the fix lands.
 | `hook-block-gate-dir-write.sh` or `hook-block-merge-lock-authorize.sh` is broken | Not skippable. In a terminal, revert the change, then `claude-config-deploy`, or `~/Developer/claude-config/install.sh --dev` from a fixed checkout | minutes |
 | `hook-block-all.sh` itself failed, or no bash 4+ | Not skippable. Same terminal fix; for bash, `brew install bash` | minutes |
 | A guard has a bash syntax error | Bash exits 2 for it, which looks like a deny, so no skip applies and no skip command is printed. Same terminal fix | minutes |
-| `hook-block-secret-leak.sh` detector or `jq` failed | That guard exits 2 for these failures, as a deny, so a skip does not apply. Same terminal fix. Its other crashes are skippable | minutes |
 
 **Why the agent cannot grant one.** State lives in
 `~/.claude/merge-locks/guard-skips/` (one `<hook>.skip` file each, plus
