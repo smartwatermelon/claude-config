@@ -96,13 +96,18 @@ list_skips() {
   now=$(date +%s)
   local found=false
   for file in "${SKIP_DIR}"/*.skip; do
-    [[ -f "${file}" ]] || continue
-    hook=$(field "${file}" HOOK)
-    ts=$(field "${file}" TIMESTAMP)
-    # Same test as the dispatcher: a future or expired timestamp is no skip.
-    if [[ ! "${ts}" =~ ^[0-9]{1,12}$ ]] || ((10#${ts} > now || now - 10#${ts} > SKIP_TTL_SECONDS)); then
+    [[ -e "${file}" || -L "${file}" ]] || continue
+    # The dispatcher's skip_left tests, so list never shows a file it would ignore. Such a file is removed.
+    hook="" ts=""
+    if [[ -f "${file}" && ! -L "${file}" && -O "${file}" ]] &&
+      [[ -n "$(find "${file}" -prune ! -perm -020 ! -perm -002 2>/dev/null)" ]]; then
+      hook=$(field "${file}" HOOK)
+      ts=$(field "${file}" TIMESTAMP)
+    fi
+    if [[ "${hook}" != "$(basename "${file}" .skip)" || ! "${ts}" =~ ^[0-9]{1,12}$ ]] ||
+      ((10#${ts} > now || now - 10#${ts} > SKIP_TTL_SECONDS)); then
       rm -f "${file}" 2>/dev/null ||
-        echo -e "${YELLOW}[guard-skip]${NC} Could not remove expired ${file}" >&2
+        echo -e "${YELLOW}[guard-skip]${NC} Could not remove expired or invalid ${file}" >&2
       continue
     fi
     found=true

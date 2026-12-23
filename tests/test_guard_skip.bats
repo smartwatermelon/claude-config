@@ -104,6 +104,19 @@ teardown() {
   [[ "${output}" == *"(none)"* ]]
 }
 
+@test "list removes skip files the dispatcher would ignore" {
+  mkdir -p "${SKIPS}"
+  now="$(date +%s)"
+  printf 'HOOK=hook-block-other.sh\nTIMESTAMP=%s\n' "${now}" >"${SKIPS}/hook-block-no-verify.sh.skip"
+  printf 'HOOK=hook-block-pr-approve.sh\nTIMESTAMP=%s\n' "${now}" >"${SKIPS}/hook-block-pr-approve.sh.skip"
+  chmod 666 "${SKIPS}/hook-block-pr-approve.sh.skip"
+  ln -s "${SKIPS}/hook-block-pr-approve.sh.skip" "${SKIPS}/hook-block-gh-auth.sh.skip"
+  run bash "${SCRIPT}" list
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"(none)"* ]]
+  [ -z "$(find "${SKIPS}" -name '*.skip')" ]
+}
+
 @test "clear removes one skip and logs it" {
   bash "${SCRIPT}" skip hook-block-no-verify.sh "r" >/dev/null
   bash "${SCRIPT}" skip hook-block-pr-approve.sh "r" >/dev/null
