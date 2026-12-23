@@ -236,9 +236,16 @@ expect "crash with a skip file that is a symlink: exit 2" 2 "${STOP}" "🛑 BLOC
 # Known limit: bash exits 2 on a syntax error, which reads as a deny, so even a valid skip does not apply.
 make_stubs $'cat >/dev/null\nif [[ x ]; then :; fi'
 clear_skips
-HOME="${TMP}" bash "${GUARD_SKIP}" skip "${BAD}" "test" >/dev/null 2>&1
+if ! HOME="${TMP}" bash "${GUARD_SKIP}" skip "${BAD}" "test" >/dev/null 2>&1 || [[ ! -f "${SKIPS}/${BAD}.skip" ]]; then
+  bad "the syntax-error case has a valid skip to ignore" "guard-skip.sh skip failed"
+fi
 run_dispatcher "git status"
-expect "a guard with a syntax error exits 2 and blocks, even with a skip" 2 "${STOP}"
+expect "a guard with a syntax error exits 2 and blocks, even with a skip" 2 "${STOP}" "syntax error"
+if [[ "${ERR}" == *"guard-skip.sh skip"* ]]; then
+  bad "a syntax-error block prints no skip command" "skip command printed"
+else
+  ok "a syntax-error block prints no skip command"
+fi
 clear_skips
 
 # A guard that protects the skip state: a hand-made skip for it is ignored.
