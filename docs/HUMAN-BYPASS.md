@@ -14,6 +14,7 @@ This document explains how YOU (the human operator) can bypass the hardened revi
 | Commit to main (emergency) | `git commit --no-verify -m "message"` (on main branch) |
 | Authorize PR merge | `~/.claude/hooks/merge-lock.sh authorize <PR#> "reason"` |
 | View blocked attempts | `~/.claude/scripts/blocked-audit.sh` |
+| Let one crashed guard pass (30 min) | `~/.claude/hooks/guard-skip.sh skip <hook> "reason"` |
 
 ---
 
@@ -203,6 +204,63 @@ git push --no-verify
 ```
 
 **Warning:** This violates Protocol 1. Only do this for genuine emergencies.
+
+### 7. Skipping One Crashed Guard
+
+`hook-block-all.sh` blocks every Bash call when one of its guards crashes
+(an exit other than 0 or 2). The block message names the guard and prints the
+command for you:
+
+```bash
+# Let that guard's failure pass for 30 minutes (fixed). Run it in your own terminal.
+~/.claude/hooks/guard-skip.sh skip hook-block-no-verify.sh "regex broke in #999"
+
+# Active skips, with time left
+~/.claude/hooks/guard-skip.sh list
+
+# Remove one skip, or every skip
+~/.claude/hooks/guard-skip.sh clear hook-block-no-verify.sh
+~/.claude/hooks/guard-skip.sh clear
+```
+
+Then tell the agent to re-run its command. Each call warns on stderr with the
+guard's name and the minutes left, and writes a line to
+`~/.claude/blocked-commands.log`.
+
+**What a skip does not do.** The guard still runs on every call. A skip
+lets only its crash pass. A policy denial (exit 2) still blocks, so a skip
+cannot switch off a healthy guard. Fix or revert the guard inside the window.
+
+**What a skip does allow.** For the window, that guard fails open. Any
+command that makes it crash passes unchecked, including one written to
+crash it. Keep the window short, and clear the skip once the fix lands.
+
+**Recovery by cause:**
+
+| Cause | What you do | Time |
+|-------|-------------|------|
+| One-time crash | Tell the agent to re-run the command | seconds |
+| A guard is broken | Run the `guard-skip.sh skip` line from the block message | about 10 s, then 30 minutes to land a fix |
+| `hook-block-gate-dir-write.sh` or `hook-block-merge-lock-authorize.sh` is broken | Not skippable. In a terminal, revert the change, then `claude-config-deploy`, or `~/Developer/claude-config/install.sh --dev` from a fixed checkout | minutes |
+| `hook-block-all.sh` itself failed, or no bash 4+ | Not skippable. Same terminal fix; for bash, `brew install bash` | minutes |
+| A guard has a bash syntax error | Bash exits 2 for it, which looks like a deny, so no skip applies and no skip command is printed. Same terminal fix | minutes |
+
+**Why the agent cannot grant one.** State lives in
+`~/.claude/merge-locks/guard-skips/` (one `<hook>.skip` file each, plus
+`ledger.tsv`), inside the merge-lock directory, so it has the same protections
+as merge locks:
+
+- The sandbox gives Bash no write access to `~/.claude`.
+- `hook-block-gate-dir-write.sh` blocks Bash writes into `merge-locks/`.
+- `hook-block-merge-locks-write.sh` blocks the Write and Edit tools there.
+- `hook-block-merge-lock-authorize.sh` blocks `guard-skip skip` from Bash.
+  It is a regex, so a variable or a substitution gets past it. The sandbox
+  and the write hooks are the real barrier.
+
+The first two Bash guards protect this state, so they cannot be skipped. The
+dispatcher also ignores a skip file that is a symlink, is writable by group or
+others, names another hook, or has a timestamp in the future or older than 30
+minutes.
 
 ---
 

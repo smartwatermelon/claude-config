@@ -90,6 +90,35 @@ run_hook() {
   [ "${status}" -eq 0 ]
 }
 
+# --- blocked: guard-skip skip ------------------------------------------------
+
+@test "blocks guard-skip.sh skip" {
+  run run_hook "${HOME}/.claude/hooks/guard-skip.sh skip hook-block-no-verify.sh r"
+  [ "${status}" -eq 2 ]
+  [[ "${output}" == *"human-only"* ]]
+}
+
+@test "blocks the extension-less guard-skip skip" {
+  run run_hook 'ls; guard-skip skip hook-block-no-verify.sh r'
+  [ "${status}" -eq 2 ]
+}
+
+@test "blocks a quoted guard-skip path or subcommand" {
+  run run_hook "\"\${HOME}/.claude/hooks/guard-skip.sh\" skip hook-block-no-verify.sh r"
+  [ "${status}" -eq 2 ]
+  run run_hook "guard-skip.sh 'skip' hook-block-no-verify.sh r"
+  [ "${status}" -eq 2 ]
+  run run_hook 'guard-skip.sh \skip hook-block-no-verify.sh r'
+  [ "${status}" -eq 2 ]
+}
+
+@test "allows guard-skip list and clear" {
+  run run_hook 'guard-skip.sh list'
+  [ "${status}" -eq 0 ]
+  run run_hook 'guard-skip.sh clear hook-block-no-verify.sh'
+  [ "${status}" -eq 0 ]
+}
+
 # --- logging -----------------------------------------------------------------
 
 @test "a blocked command is recorded in the blocked-commands log" {

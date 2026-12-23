@@ -716,6 +716,13 @@ _bcase "${DIRWRITE}" "mkdir in the state dir passes" \
   "mkdir -p ~/.local/state/claude-review/review-overrides/used" 0
 _bcase "${DIRWRITE}" "rm -rf merge-locks, no trailing slash" \
   "rm -rf ~/.claude/merge-locks" 2
+# Guard skips live inside merge-locks/, so these pins prove they inherit its guard.
+_bcase "${DIRWRITE}" "redirect into a guard skip" \
+  "printf HOOK=x > ~/.claude/merge-locks/guard-skips/x.skip" 2
+_bcase "${DIRWRITE}" "cp into guard-skips" \
+  "cp /tmp/x ${HOME}/.claude/merge-locks/guard-skips/x.skip" 2
+_bcase "${DIRWRITE}" "touch a guard skip" \
+  "touch ~/.claude/merge-locks/guard-skips/x.skip" 2
 _bcase "${DIRWRITE}" "rm -rf gate-review, no trailing slash" \
   "rm -rf ${HOME}/.claude/gate-review && ls" 2
 _bcase "${DIRWRITE}" "rm of a file beside gate-review passes" \
@@ -889,6 +896,8 @@ _wcase "Write into personify stamps" \
   "${HOME}/.config/personify/stamps/x.json" 2
 _wcase "Write into merge-locks" \
   "${HOME}/.claude/merge-locks/x" 2
+_wcase "Write a guard skip" \
+  "${HOME}/.claude/merge-locks/guard-skips/x.skip" 2
 _wcase "Write SUSPENDED into gate-review" \
   "${HOME}/.claude/gate-review/SUSPENDED" 2
 # Assembled so the source holds no quoted leading tilde (SC2088).

@@ -349,6 +349,31 @@ else
 fi
 
 echo
+echo "=== a broken guard blocks; it does not allow unchecked (salvaged from #814) ==="
+# A failing python3 (detector) or jq stub must give exit 1: the dispatcher blocks it, and a skip can pass it.
+STUBS="$(mktemp -d)"
+trap 'rm -rf "${STUBS}"' EXIT
+# check_broken <description> <tool-to-stub> <stub-body>
+check_broken() {
+  local desc="$1" tool="$2" body="$3" out rc
+  rm -f "${STUBS:?}"/*
+  printf '#!/bin/sh\n%s\n' "${body}" >"${STUBS}/${tool}"
+  chmod +x "${STUBS}/${tool}"
+  out=$(make_input "git status" | env PATH="${STUBS}:${PATH}" bash "${HOOK}" 2>&1 >/dev/null)
+  rc=$?
+  if [[ "${rc}" -eq 1 ]] && [[ "${out}" == *"was not checked for secrets"* ]]; then
+    printf 'PASS: %s\n' "${desc}"
+    pass=$((pass + 1))
+  else
+    printf 'FAIL: %s (want exit 1 and a guard-failure message, got %s: %s)\n' "${desc}" "${rc}" "${out}"
+    fail=$((fail + 1))
+  fi
+}
+check_broken "detector crashes (python3 exits 1): guard failure" python3 'cat >/dev/null; exit 1'
+check_broken "detector missing (python3 exits 127): guard failure" python3 'cat >/dev/null; exit 127'
+check_broken "input cannot be parsed (jq exits 5): guard failure" jq 'cat >/dev/null; exit 5'
+
+echo
 echo "======================================="
 printf 'Results: %d passed, %d failed\n' "${pass}" "${fail}"
 echo "======================================="
