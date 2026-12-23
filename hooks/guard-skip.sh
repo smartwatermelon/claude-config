@@ -99,7 +99,8 @@ list_skips() {
     [[ -f "${file}" ]] || continue
     hook=$(field "${file}" HOOK)
     ts=$(field "${file}" TIMESTAMP)
-    if [[ ! "${ts}" =~ ^[0-9]{1,12}$ ]] || ((now - 10#${ts} > SKIP_TTL_SECONDS)); then
+    # Same test as the dispatcher: a future or expired timestamp is no skip.
+    if [[ ! "${ts}" =~ ^[0-9]{1,12}$ ]] || ((10#${ts} > now || now - 10#${ts} > SKIP_TTL_SECONDS)); then
       rm -f "${file}" 2>/dev/null ||
         echo -e "${YELLOW}[guard-skip]${NC} Could not remove expired ${file}" >&2
       continue

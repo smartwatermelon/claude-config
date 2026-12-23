@@ -254,6 +254,8 @@ as merge locks:
 - `hook-block-gate-dir-write.sh` blocks Bash writes into `merge-locks/`.
 - `hook-block-merge-locks-write.sh` blocks the Write and Edit tools there.
 - `hook-block-merge-lock-authorize.sh` blocks `guard-skip skip` from Bash.
+  It is a regex, so a variable or a substitution gets past it. The sandbox
+  and the write hooks are the real barrier.
 
 The first two Bash guards protect this state, so they cannot be skipped. The
 dispatcher also ignores a skip file that is a symlink, is writable by group or

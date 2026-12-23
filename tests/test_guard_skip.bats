@@ -95,6 +95,15 @@ teardown() {
   [ ! -e "${SKIPS}/hook-block-no-verify.sh.skip" ]
 }
 
+@test "list purges a future-dated skip, which the dispatcher also ignores" {
+  mkdir -p "${SKIPS}"
+  printf 'HOOK=hook-block-no-verify.sh\nTIMESTAMP=%s\n' "$(($(date +%s) + 3600))" \
+    >"${SKIPS}/hook-block-no-verify.sh.skip"
+  run bash "${SCRIPT}" list
+  [ "${status}" -eq 0 ]
+  [[ "${output}" == *"(none)"* ]]
+}
+
 @test "clear removes one skip and logs it" {
   bash "${SCRIPT}" skip hook-block-no-verify.sh "r" >/dev/null
   bash "${SCRIPT}" skip hook-block-pr-approve.sh "r" >/dev/null
