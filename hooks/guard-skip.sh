@@ -50,14 +50,20 @@ field() {
   sed -n "s/^$2=//p" "$1" | head -n 1
 }
 
+is_not_skippable() {
+  local n
+  for n in "${NOT_SKIPPABLE[@]}"; do
+    [[ "$1" == "${n}" ]] && return 0
+  done
+  return 1
+}
+
 skip_guard() {
   local hook="$1" reason="$2" n ts file found=false
   [[ -n "${reason}" ]] || die "a reason is required: guard-skip.sh skip <hook-name> \"<reason>\""
-  for n in "${NOT_SKIPPABLE[@]}"; do
-    if [[ "${hook}" == "${n}" ]]; then
-      die "${hook} protects the skip and merge-lock state, so it cannot be skipped. Revert the change that broke it, then run claude-config-deploy."
-    fi
-  done
+  if is_not_skippable "${hook}"; then
+    die "${hook} protects the skip and merge-lock state, so it cannot be skipped. Revert the change that broke it, then run claude-config-deploy."
+  fi
   while IFS= read -r n; do
     [[ "${n}" == "${hook}" ]] && found=true
   done < <(known_hooks)
@@ -99,7 +105,8 @@ list_skips() {
     [[ -e "${file}" || -L "${file}" ]] || continue
     # The dispatcher's skip_left tests, so list never shows a file it would ignore. Such a file is removed.
     hook="" ts=""
-    if [[ -f "${file}" && ! -L "${file}" && -O "${file}" ]] &&
+    if ! is_not_skippable "$(basename "${file}" .skip)" &&
+      [[ -f "${file}" && ! -L "${file}" && -O "${file}" ]] &&
       [[ -n "$(find "${file}" -prune ! -perm -020 ! -perm -002 2>/dev/null)" ]]; then
       hook=$(field "${file}" HOOK)
       ts=$(field "${file}" TIMESTAMP)

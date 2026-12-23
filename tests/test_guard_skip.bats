@@ -111,6 +111,7 @@ teardown() {
   printf 'HOOK=hook-block-pr-approve.sh\nTIMESTAMP=%s\n' "${now}" >"${SKIPS}/hook-block-pr-approve.sh.skip"
   chmod 666 "${SKIPS}/hook-block-pr-approve.sh.skip"
   ln -s "${SKIPS}/hook-block-pr-approve.sh.skip" "${SKIPS}/hook-block-gh-auth.sh.skip"
+  printf 'HOOK=hook-block-gate-dir-write.sh\nTIMESTAMP=%s\n' "${now}" >"${SKIPS}/hook-block-gate-dir-write.sh.skip"
   run bash "${SCRIPT}" list
   [ "${status}" -eq 0 ]
   [[ "${output}" == *"(none)"* ]]
