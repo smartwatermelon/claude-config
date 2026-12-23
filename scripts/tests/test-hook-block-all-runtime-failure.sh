@@ -233,6 +233,14 @@ ln -sf "${SKIPS}/real.skip" "${SKIPS}/${BAD}.skip"
 run_dispatcher "git status"
 expect "crash with a skip file that is a symlink: exit 2" 2 "${STOP}" "🛑 BLOCKED"
 
+# Known limit: bash exits 2 on a syntax error, which reads as a deny, so even a valid skip does not apply.
+make_stubs $'cat >/dev/null\nif [[ x ]; then :; fi'
+clear_skips
+HOME="${TMP}" bash "${GUARD_SKIP}" skip "${BAD}" "test" >/dev/null 2>&1
+run_dispatcher "git status"
+expect "a guard with a syntax error exits 2 and blocks, even with a skip" 2 "${STOP}"
+clear_skips
+
 # A guard that protects the skip state: a hand-made skip for it is ignored.
 SAVED_FAIL_AT=${FAIL_AT}
 for i in "${!NAMES[@]}"; do
