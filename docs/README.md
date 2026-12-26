@@ -55,7 +55,7 @@ Location: `~/.claude/docs/REFERENCE.md` (175 lines)
 **Contains:**
 
 - CI/CD Monitoring Commands (gh run, gh pr workflows)
-- Repository Initialization (creating project-specific CLAUDE.md)
+- Repository Initialization (creating the repo, project-specific CLAUDE.md)
 - Communication preferences (addressing, style, output format)
 - Important Reminders (NEVER/ALWAYS lists, common mistakes)
 
