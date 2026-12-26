@@ -53,7 +53,21 @@ gh run view <run-id>
 
 ## Repository Initialization
 
-When initializing a new repository (e.g., via `/init` command), create a project-specific CLAUDE.md.
+### Create the Repository
+
+Do not start with `git init`: the global hooks block every commit and push on
+`main`, the first one included. Create the repo on GitHub from the template,
+then clone it. The steps are in the new-repo runbook:
+`docs/runbooks/new-repo.md` in `smartwatermelon/dev-env`
+(<https://github.com/smartwatermelon/dev-env/blob/main/docs/runbooks/new-repo.md>).
+
+```bash
+~/Developer/github-workflows/new-repo.sh <owner>/<name>
+gh repo clone <owner>/<name> ~/Developer/<name>
+```
+
+The template gives the new repo a starter `CLAUDE.md`. Edit it as below. In a
+repository that has none (e.g., after the `/init` command), create it.
 
 ### Create Project-Specific CLAUDE.md
 
@@ -79,10 +93,19 @@ Create `$REPO/CLAUDE.md` with project-specific configuration:
 
 ### Commit and Push
 
+Commit on a branch, never on `main`, and open a PR.
+
+An agent makes the branch in a worktree (Protocol 1 in `CLAUDE.md`), not with
+`git switch -c`: a hook denies a branch switch in a primary checkout.
+
+A person at a terminal:
+
 ```bash
+git switch -c chore/project-claude-md
 git add CLAUDE.md
 git commit -m "chore(config): add project-specific CLAUDE.md"
-git push
+git push origin chore/project-claude-md
+gh pr create --fill
 ```
 
 ---
