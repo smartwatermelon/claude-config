@@ -93,13 +93,18 @@ Create `$REPO/CLAUDE.md` with project-specific configuration:
 
 ### Commit and Push
 
-Commit on a branch, never on `main`, and open a PR:
+Commit on a branch, never on `main`, and open a PR.
+
+An agent makes the branch in a worktree (Protocol 1 in `CLAUDE.md`), not with
+`git switch -c`: a hook denies a branch switch in a primary checkout.
+
+A person at a terminal:
 
 ```bash
 git switch -c chore/project-claude-md
 git add CLAUDE.md
 git commit -m "chore(config): add project-specific CLAUDE.md"
-git push
+git push origin chore/project-claude-md
 gh pr create --fill
 ```
 
