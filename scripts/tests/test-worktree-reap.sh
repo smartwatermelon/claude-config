@@ -379,6 +379,25 @@ make_repo "${fixture}/elsewhere/r3" "git@github.com:smartwatermelon/r3.git"
 refuse "repo outside ~/Developer" "${fixture}/elsewhere/r3" x "is not directly under ${dev}"
 ln -s "${fixture}/elsewhere/r3" "${dev}/linkrepo"
 refuse "symlinked repo is judged by its real path" "${dev}/linkrepo" x "real path ${fixture}/elsewhere/r3"
+
+# The one clone outside ~/Developer: smartwatermelon/dotfiles at ~/.dotfiles.
+dot="${fakehome}/.dotfiles"
+make_repo "${dot}" "https://github.com/smartwatermelon/dotfiles.git"
+make_wt "${dot}" dotwt
+merged_pr "${dot}" dotwt claude/dotwt-abcdef12 9 smartwatermelon/dotfiles
+expect_reap "dotfiles at ~/.dotfiles: removed" "${dot}" dotwt claude/dotwt-abcdef12 "PR #9 merged"
+ln -s "${dot}" "${dev}/dotfiles"
+run "${dev}/dotfiles" dotwt
+if [[ "${rc}" -eq 0 ]] && grep -qxF "WRITE worktree remove --force ${dot}/.claude/worktrees/dotwt" "${git_log}"; then
+  ok "dotfiles through the ~/Developer/dotfiles link: removed at its real path"
+else
+  bad "dotfiles through the ~/Developer/dotfiles link (exit ${rc}: ${err})"
+fi
+refuse "a worktree of ~/.dotfiles passed as the repo" "${dot}/.claude/worktrees/dotwt" dotwt "is not directly under ${dev}"
+fgit -C "${dot}" config remote.origin.url "git@github.com:smartwatermelon/other.git"
+refuse "another allowed-owner repo at ~/.dotfiles is refused" "${dot}" dotwt \
+  "repo ${dot} has origin smartwatermelon/other" "only smartwatermelon/dotfiles at ~/.dotfiles is allowed"
+fgit -C "${dot}" config remote.origin.url "https://github.com/smartwatermelon/dotfiles.git"
 mkdir -p "${dev}/symgit"
 ln -s "${r1}/.git" "${dev}/symgit/.git"
 refuse ".git symlink" "${dev}/symgit" x "${dev}/symgit/.git is not a real directory"

@@ -77,7 +77,15 @@ Wait for the background push task to complete before retrying.
 - Seen 2026-12: while the main session is inside a worktree, running
   subagents' Bash calls stall. Enter, do the work, and exit while agents are
   idle.
-- Not verified on MIMOLETTE or TILSIT.
+- MIMOLETTE: `~/Developer` is a symlink, and the hook judges a repo by its
+  real path. The hook made a claude-config worktree there (verified
+  2026-12-28). The `iterm-home` `clean` key must hold the real path, not the
+  `~/Developer` one.
+- One clone may be outside `~/Developer`: `smartwatermelon/dotfiles` at the
+  real path of `~/.dotfiles`, where MIMOLETTE keeps it. A `~/Developer/<link>`
+  to any other place is refused: the sandbox can write `~/Developer`, so a
+  link there proves nothing.
+- Not verified on TILSIT.
 
 ## `gh pr merge` removes the PR's worktree
 
@@ -105,8 +113,9 @@ Wait for the background push task to complete before retrying.
   --force`, then deletes its branch with `git update-ref -d` at the checked
   tip. It does not pull: run `git -C <repo> pull --ff-only` after it.
 - It refuses, with `🛑 BLOCKED`, a Rule and a Fix, unless all of these hold:
-  - the repo is a primary checkout directly under `~/Developer` with a real
-    `.git` directory and an allowed origin owner (the create hook's rules);
+  - the repo is a primary checkout directly under `~/Developer` (or
+    `smartwatermelon/dotfiles` at `~/.dotfiles`) with a real `.git`
+    directory and an allowed origin owner (the create hook's rules);
   - the repo's own config (and `config.worktree`) has no `filter.*` and no
     `include`, since those could run code outside the sandbox. One exception,
     decided 2026-12-16: claude-config's `iterm-home` filter is allowed by exact

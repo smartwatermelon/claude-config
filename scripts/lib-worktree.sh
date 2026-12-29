@@ -43,6 +43,28 @@ wt_parse_origin() {
   printf -v WT_PREFIX '%s' "${prefix}"
 }
 
+# --- where the repo may be ---
+# Not any ~/Developer/<link>: the sandbox can write ~/Developer.
+WT_HOME_CLONE='smartwatermelon/dotfiles'
+export WT_PLACE_ALSO
+printf -v WT_PLACE_ALSO '%s' "or ${WT_HOME_CLONE} at ~/.dotfiles"
+
+# wt_place <repo real path> <~/Developer real path>: 0 directly under
+# ~/Developer; 2 the real path of ~/.dotfiles; 1 anywhere else.
+wt_place() {
+  local dot
+  [[ "${1%/*}" != "${2}" ]] || return 0
+  dot=$(cd -P -- "${HOME}/.dotfiles" 2>/dev/null && pwd -P) || return 1
+  [[ "${1}" == "${dot}" ]] || return 1
+  return 2
+}
+
+# wt_place_origin_ok <wt_place result>: after wt_parse_origin.
+# The ~/.dotfiles place holds only WT_HOME_CLONE.
+wt_place_origin_ok() {
+  [[ "${1}" -eq 0 || "${WT_OWNER}/${WT_REPO}" == "${WT_HOME_CLONE}" ]]
+}
+
 # --- config an agent could write: no filters and no includes ---
 # A filter or include there could run code outside the sandbox.
 export WT_CFG_RULE WT_CFG_BAD WT_CFG_PART_FIX

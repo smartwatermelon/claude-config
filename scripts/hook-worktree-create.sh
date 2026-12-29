@@ -83,11 +83,11 @@ fi
   die "cwd '${cwd}' is not an existing absolute directory" "cwd: an absolute path to a directory inside the repo" \
     "this is a harness contract problem, not a user error; report it with the Claude Code version"
 
-# --- the repo: a primary checkout directly under ~/Developer ---
+# --- the repo: a primary checkout directly under ~/Developer, or ~/.dotfiles ---
 dev=$(cd -P -- "${HOME}/Developer" 2>/dev/null && pwd -P) ||
   die "${HOME}/Developer does not exist" "harness worktrees work only in a clone directly under ~/Developer/<dir>" \
     "clone the repo to ~/Developer/<dir> and start the session there"
-repo_rule="the repo must be a clone directly under ${dev}/<dir>, with a real .git directory"
+repo_rule="the repo must be a clone directly under ${dev}/<dir> (${WT_PLACE_ALSO}), with a real .git directory"
 common=$("${qgit[@]}" -C "${cwd}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) ||
   die "cwd ${cwd} is not inside a git repo" "${repo_rule}" \
     "start the session (or cd) inside a clone at ${dev}/<dir>"
@@ -96,7 +96,9 @@ common=$("${qgit[@]}" -C "${cwd}" rev-parse --path-format=absolute --git-common-
     "use a normal clone at ${dev}/<dir>; .git must be a real directory, not a file or a symlink"
 repo=$(cd -P -- "${common%/.git}" 2>/dev/null && pwd -P) ||
   die "cannot resolve the repo that owns ${common}" "${repo_rule}" "use a normal clone at ${dev}/<dir>"
-[[ "${repo%/*}" == "${dev}" ]] ||
+place=0
+wt_place "${repo}" "${dev}" || place=$?
+[[ "${place}" -ne 1 ]] ||
   die "repo ${repo} (from cwd ${cwd}) is not directly under ${dev}" "${repo_rule}" \
     "clone or move it to ${dev}/<dir>, then start the session there"
 [[ -d "${repo}/.git" && ! -L "${repo}/.git" ]] ||
@@ -124,6 +126,9 @@ origin=$("${qgit[@]}" -C "${repo}" config --get remote.origin.url 2>/dev/null) |
   die_owner "repo ${repo} has no origin remote" add
 wt_parse_origin "${origin}" ||
   die_owner "origin ${origin} of ${repo} is not a GitHub repo of an allowed owner" set-url
+wt_place_origin_ok "${place}" ||
+  die "repo ${repo} has origin ${WT_OWNER}/${WT_REPO}" "outside ${dev}, only ${WT_HOME_CLONE} at ~/.dotfiles is allowed" \
+    "clone or move it to ${dev}/<dir>, then start the session there"
 prefix="${WT_PREFIX}"
 
 # --- the target: no symlinks on the way, nothing there yet ---

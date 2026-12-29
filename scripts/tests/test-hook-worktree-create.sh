@@ -268,6 +268,25 @@ ln -s "${fixture}/elsewhere/r3" "${dev}/linkrepo"
 refuse "symlinked repo dir is judged by its real path" "$(input "${dev}/linkrepo" ok-name)" \
   "repo ${fixture}/elsewhere/r3 (from cwd" "is not directly under ${dev}" "clone or move it to ${dev}/<dir>"
 
+# --- the one clone outside ~/Developer: smartwatermelon/dotfiles at ~/.dotfiles ---
+dot="${fakehome}/.dotfiles"
+make_repo "${dot}" "https://github.com/smartwatermelon/dotfiles.git"
+expect_add "dotfiles at ~/.dotfiles is accepted" \
+  "$(input "${dot}" dot-fix)" "${dot}" dot-fix claude/dot-fix-abcdef12
+ln -s "${dot}" "${dev}/dotfiles"
+expect_add "cwd through the ~/Developer/dotfiles link resolves to ~/.dotfiles" \
+  "$(input "${dev}/dotfiles" dot-fix)" "${dot}" dot-fix claude/dot-fix-abcdef12
+fgit -C "${dot}" config remote.origin.url "git@github.com:smartwatermelon/other.git"
+refuse "another allowed-owner repo at ~/.dotfiles is refused" "$(input "${dot}" dot-fix)" \
+  "repo ${dot} has origin smartwatermelon/other" "only smartwatermelon/dotfiles at ~/.dotfiles is allowed"
+fgit -C "${dot}" config remote.origin.url "git@github.com:nightowlstudiollc/dotfiles.git"
+refuse "dotfiles of another owner at ~/.dotfiles is refused" "$(input "${dot}" dot-fix)" \
+  "repo ${dot} has origin nightowlstudiollc/dotfiles"
+mkdir -p "${dot}/.claude/worktrees"
+make_repo "${dot}/.claude/worktrees/nested" "https://github.com/smartwatermelon/dotfiles.git"
+refuse "a repo below ~/.dotfiles is refused" "$(input "${dot}/.claude/worktrees/nested" dot-fix)" \
+  "is not directly under ${dev}"
+
 # --- refusals: owner ---
 for url in \
   "git@github.com:someoneelse/r1.git" \
