@@ -71,13 +71,15 @@ wt_name_ok "${name}" ||
 [[ "${repo_arg}" == /* ]] ||
   die "repo path '${repo_arg}' is not absolute" "the first argument is an absolute path" "${usage_fix}"
 
-# --- the repo: a primary checkout directly under ~/Developer ---
+# --- the repo: a primary checkout directly under ~/Developer, or ~/.dotfiles ---
 dev=$(cd -P -- "${HOME}/Developer" 2>/dev/null && pwd -P) ||
   die "${HOME}/Developer does not exist" "worktrees are reaped only in clones directly under ~/Developer/<dir>" "${ask_fix}"
-repo_rule="the repo must be a primary checkout directly under ${dev}/<dir>, with a real .git directory"
+repo_rule="the repo must be a primary checkout directly under ${dev}/<dir> (${WT_PLACE_ALSO}), with a real .git directory"
 repo=$(cd -P -- "${repo_arg}" 2>/dev/null && pwd -P) ||
   die "repo ${repo_arg} is not a directory" "${repo_rule}" "${usage_fix}"
-[[ "${repo%/*}" == "${dev}" ]] ||
+place=0
+wt_place "${repo}" "${dev}" || place=$?
+[[ "${place}" -ne 1 ]] ||
   die "repo ${repo_arg} (real path ${repo}) is not directly under ${dev}" "${repo_rule}" \
     "pass the primary checkout ${dev}/<dir>, not a worktree, a subfolder or a path elsewhere"
 [[ -d "${repo}/.git" && ! -L "${repo}/.git" ]] ||
@@ -116,6 +118,8 @@ origin=$("${qgit[@]}" -C "${repo}" config --get remote.origin.url 2>/dev/null) |
 wt_parse_origin "${origin}" ||
   die "origin ${origin} of ${repo} is not a GitHub repo of an allowed owner" \
     "the origin owner must be one of: ${WT_OWNERS}" "${ask_fix}"
+wt_place_origin_ok "${place}" ||
+  die "repo ${repo} has origin ${WT_OWNER}/${WT_REPO}" "outside ${dev}, only ${WT_HOME_CLONE} at ~/.dotfiles is allowed" "${ask_fix}"
 
 # --- the target: real directories all the way down ---
 path="${repo}/.claude/worktrees/${name}"
